@@ -110,7 +110,7 @@ test.describe('Prioritized screening and the stopping rule', () => {
     await button.click()
     await expect(button).toHaveText('Re-ranking…')
     await expect(button).toBeDisabled()
-    expect(posts).toBe(1)
+    await expect.poll(() => posts).toBe(1)
     release()
     await expect(button).toHaveText('Re-rank now')
     await expect.poll(lastRunId).not.toBe(before)
