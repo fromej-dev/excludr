@@ -6,6 +6,11 @@ WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
+# Public company details, baked into the site. Railway passes service variables as build args.
+ARG VITE_CONTACT_EMAIL
+ARG VITE_COMPANY_NAME
+ARG VITE_KVK_NUMBER
+ARG VITE_SUPPORT_URL
 RUN npm run build
 
 # ---- API ----

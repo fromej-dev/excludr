@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth'
 import { formatPrice } from '@/stores/billing'
 import { useTheme } from '@/composables/useTheme'
 import type { PublicPlans } from '@/types'
+import PublicFooter from '@/components/layout/PublicFooter.vue'
 import PublicHeader from '@/components/layout/PublicHeader.vue'
 import screenshotSizes from '@/assets/screenshots/manifest.json'
 
@@ -412,16 +413,9 @@ const plans = computed<Plan[]>(() => {
       </section>
     </main>
 
-    <footer class="border-t py-8">
-      <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 text-sm text-muted-foreground sm:flex-row">
-        <p>© {{ new Date().getFullYear() }} Excludr</p>
-        <nav class="flex gap-6">
-          <a href="#features" class="hover:text-foreground">Features</a>
-          <a href="#pricing" class="hover:text-foreground">Pricing</a>
-          <a v-if="contactEmail" :href="`mailto:${contactEmail}`" class="hover:text-foreground">Contact</a>
-          <router-link to="/login" class="hover:text-foreground">Sign in</router-link>
-        </nav>
-      </div>
-    </footer>
+    <PublicFooter>
+      <a href="#features" class="hover:text-foreground">Features</a>
+      <a href="#pricing" class="hover:text-foreground">Pricing</a>
+    </PublicFooter>
   </div>
 </template>

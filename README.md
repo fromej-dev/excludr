@@ -89,6 +89,7 @@ To sell review passes, turn it on with these environment variables:
 | `PUBLIC_APP_URL` | Public URL of the app; Stripe returns the browser here after payment |
 | `STRIPE_AUTOMATIC_TAX=true` | Optional; needs Stripe Tax set up in the Stripe dashboard first |
 | `VITE_CONTACT_EMAIL` | Optional, at frontend build time; shows contact links on the home page |
+| `VITE_COMPANY_NAME`, `VITE_KVK_NUMBER`, `VITE_SUPPORT_URL` | Optional, at frontend build time; company details in the public footer. Stripe requires the KVK number and two ways to get in touch for iDEAL |
 
 **Before Stripe is set up**, `BILLING_ENABLED=true` alone already enforces the free
 allowance, passes and read-only expiry. Owners then see the pass prices and a "Contact us"
