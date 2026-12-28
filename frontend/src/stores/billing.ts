@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useApi } from '@/composables/useApi'
 import { getErrorMessage } from '@/utils/errors'
-import type { BillingStatus } from '@/types'
+import type { BillingStatus, PassOption } from '@/types'
 
 /** Format an amount in cents, e.g. 4900 -> "€49". */
 export const formatPrice = (cents: number, currency = 'eur') =>
@@ -11,6 +11,20 @@ export const formatPrice = (cents: number, currency = 'eur') =>
     currency: currency.toUpperCase(),
     minimumFractionDigits: cents % 100 === 0 ? 0 : 2,
   }).format(cents / 100)
+
+/** Call to action for what a project can buy; the same words everywhere a pass is offered. */
+export const PURCHASE_LABELS: Record<PassOption['kind'], string> = {
+  new: 'Get a review pass',
+  upgrade: 'Upgrade pass',
+  renewal: 'Renew pass',
+}
+
+/** Where a pass is bought: the plan card on the project's overview page. */
+export const planLocation = (projectId: number) => ({
+  name: 'project-overview',
+  params: { id: projectId },
+  hash: '#plan',
+})
 
 const PENDING_KEY = 'excludr_pending_checkout'
 
@@ -22,6 +36,9 @@ export const useBillingStore = defineStore('billing', () => {
   const projectId = ref<number | null>(null)
   const checkoutTier = ref<string | null>(null)
   const error = ref<string | null>(null)
+
+  /** What can be bought for the current project now; null when there is nothing (more) to buy. */
+  const purchase = computed(() => status.value?.options[0]?.kind ?? null)
 
   const fetchStatus = async (id: number) => {
     if (projectId.value !== id) status.value = null
@@ -67,5 +84,5 @@ export const useBillingStore = defineStore('billing', () => {
     }
   }
 
-  return { status, checkoutTier, error, fetchStatus, startCheckout, takePendingTier }
+  return { status, purchase, checkoutTier, error, fetchStatus, startCheckout, takePendingTier }
 })

@@ -7,9 +7,10 @@ import { useConflictsStore } from '@/stores/conflicts'
 import { useProjectNavStore } from '@/stores/projectNav'
 import { useProjectStatsStore } from '@/stores/projectStats'
 import { useProjectLiveUpdates } from '@/composables/useProjectLiveUpdates'
-import { useBillingStore } from '@/stores/billing'
+import { planLocation, useBillingStore } from '@/stores/billing'
 import { useStoppingRuleStore } from '@/stores/stoppingRule'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import AllowanceBanner from '@/components/billing/AllowanceBanner.vue'
 import ProjectSidebar from '@/components/layout/ProjectSidebar.vue'
 
 const route = useRoute()
@@ -34,7 +35,6 @@ watch(
     projectsStore.fetchProject(id)
     membersStore.fetchMyRole(id)
     membersStore.fetchMembers(id)
-    billingStore.fetchStatus(id)
   },
   { immediate: true }
 )
@@ -54,11 +54,15 @@ watch(() => [projectId.value, membersStore.role, route.name, route.params.articl
 // every page change within it, keeping the last numbers on screen while the refresh runs
 watch([projectId, () => route.name], () => void statsStore.fetch(projectId.value), { immediate: true })
 
+// Same for the pass and AI usage, so the allowance banner is up to date
+watch([projectId, () => route.name], () => void billingStore.fetchStatus(projectId.value), { immediate: true })
+
 // While a bulk job (full-text retrieval, AI batch) runs, keep stats and sidebar counts live
 useProjectLiveUpdates(
   projectId,
   (id) => {
     void statsStore.fetch(id)
+    void billingStore.fetchStatus(id)
     if (membersStore.canReview) void navStore.refreshScreening(id)
     if (stoppingRuleStore.projectId === id) void stoppingRuleStore.fetch(id)
   },
@@ -102,13 +106,14 @@ watch(
         This review's pass has expired, so the project is read-only. You can still view and
         export everything.
         <router-link
-          v-if="!isOverview"
-          :to="{ name: 'project-overview', params: { id: projectId } }"
+          v-if="membersStore.isOwner"
+          :to="planLocation(projectId)"
           class="ml-1 font-medium text-primary hover:underline"
         >
           Renew the pass
         </router-link>
       </div>
+      <AllowanceBanner :project-id="projectId" :can-buy="membersStore.isOwner" />
       <router-view />
     </div>
   </AppLayout>

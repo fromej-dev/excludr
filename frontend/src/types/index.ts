@@ -775,6 +775,8 @@ export interface AccountProject {
   full_text_used: number
   /** null: the project draws on the owner's free allowance */
   full_text_limit: number | null
+  /** What the owner can buy for this project now; null: nothing (more) to buy */
+  purchase: PassOption['kind'] | null
 }
 
 /** The signed-in user's free allowance and the passes of the projects they own. */

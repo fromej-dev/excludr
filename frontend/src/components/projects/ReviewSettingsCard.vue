@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { useProjectsStore } from '@/stores/projects'
 import { useWebSocketStore } from '@/stores/websocket'
-import { useBillingStore } from '@/stores/billing'
+import { planLocation, useBillingStore } from '@/stores/billing'
 import type { Project } from '@/types'
 import Card from '@/components/ui/Card.vue'
 import Label from '@/components/ui/Label.vue'
@@ -75,6 +75,9 @@ const onChange = async (v: string | number) => {
         data-testid="dual-needs-pass"
       >
         Dual screening is included with a review pass.
+        <router-link :to="planLocation(project.id)" class="font-medium text-primary hover:underline">
+          See review passes
+        </router-link>
       </p>
     </div>
     <div class="border-t pt-4">

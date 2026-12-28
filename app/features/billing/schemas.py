@@ -44,6 +44,8 @@ class AccountProject(BaseModel):
     full_text_used: int
     # None: the project draws on the owner's free allowance
     full_text_limit: Optional[int]
+    # What the owner can buy for this project now; None: nothing (more) to buy
+    purchase: Optional[Literal["new", "renewal", "upgrade"]]
 
 
 class AccountBilling(BaseModel):

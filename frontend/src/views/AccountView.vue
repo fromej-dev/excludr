@@ -4,6 +4,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useWebSocketStore } from '@/stores/websocket'
 import { useApi } from '@/composables/useApi'
 import { getErrorMessage } from '@/utils/errors'
+import { PURCHASE_LABELS, planLocation } from '@/stores/billing'
 import type { AccountBilling, AccountProject, BillingUsage, CodeSent } from '@/types'
 import CodeForm from '@/components/auth/CodeForm.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -258,16 +259,26 @@ const projectUsage = (p: AccountProject) =>
                     <template v-else-if="project.expires_at"> · expired {{ formatDate(project.expires_at) }}</template>
                   </p>
                 </div>
-                <div class="flex items-center gap-3">
-                  <span class="text-sm tabular-nums text-muted-foreground">{{ projectUsage(project) }}</span>
+                <div class="flex flex-wrap items-center gap-3">
+                  <span class="whitespace-nowrap text-sm tabular-nums text-muted-foreground">{{ projectUsage(project) }}</span>
                   <Badge v-if="usage.billing_enabled" :variant="planBadge(project).variant">
                     {{ planBadge(project).text }}
                   </Badge>
+                  <router-link
+                    v-if="project.purchase"
+                    :to="planLocation(project.id)"
+                    :aria-label="`${PURCHASE_LABELS[project.purchase]} for ${project.name}`"
+                    class="inline-flex h-9 items-center whitespace-nowrap rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                    data-testid="buy-pass"
+                  >
+                    {{ PURCHASE_LABELS[project.purchase] }}
+                  </router-link>
                 </div>
               </li>
             </ul>
             <p v-if="usage.billing_enabled" class="text-xs text-muted-foreground">
-              Get a review pass for a project from its overview page.
+              A review pass is a one-off payment for one project. It lasts 12 months, raises the AI
+              screening limit and includes dual screening.
             </p>
           </div>
         </template>
