@@ -2,7 +2,8 @@
 
 Projects without a pass share a small free allowance per owner account. A review
 pass is a one-off payment for one project, tiered by the number of articles the
-AI agent screens at the full-text stage (the main driver of AI cost).
+AI agent screens at the full-text stage (the main driver of AI cost). Prices
+include VAT.
 """
 
 from dataclasses import dataclass

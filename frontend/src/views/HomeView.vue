@@ -153,7 +153,7 @@ const plans = computed<Plan[]>(() => {
       name: 'Review pass',
       prefix: 'from',
       price: formatPrice(cheapest, currency),
-      period: 'per review',
+      period: 'per review, incl. VAT',
       tagline: 'One-off payment for a single systematic review.',
       tiers: [
         ...tiers.map((t) => ({

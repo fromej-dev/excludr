@@ -182,6 +182,9 @@ const buy = async (tier: string) => {
         >
           {{ billing.checkoutTier === option.tier ? 'Opening checkout...' : optionText(option) }}
         </Button>
+        <p class="w-full text-xs text-muted-foreground">
+          Prices include VAT. You can add your organisation's VAT number at checkout.
+        </p>
       </div>
       <p v-else class="text-xs text-muted-foreground">Only the project owner can buy a pass.</p>
     </div>

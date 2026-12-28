@@ -452,6 +452,7 @@ async def create_checkout(
                 "price_data": {
                     "currency": plans.CURRENCY,
                     "unit_amount": option["amount_cents"],
+                    "tax_behavior": "inclusive",  # prices include VAT
                     "product_data": {
                         "name": name,
                         "description": f"Excludr project: {project.name}",
@@ -460,6 +461,8 @@ async def create_checkout(
             }
         ],
         "invoice_creation": {"enabled": True},
+        # Optional field, so universities get their VAT number on the invoice
+        "tax_id_collection": {"enabled": True},
         "metadata": metadata,
         # Copied to the charge, so refund events can be recognised as ours
         "payment_intent_data": {"metadata": metadata},

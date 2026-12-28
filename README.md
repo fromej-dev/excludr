@@ -102,6 +102,12 @@ events `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
 No products need to be created in Stripe: prices come from
 `app/features/billing/plans.py`, which also feeds the home page.
 
+**VAT:** prices include VAT, and buyers can enter their VAT number at checkout. Before setting
+`STRIPE_AUTOMATIC_TAX=true`, set your business address, a preset product tax code and your
+Dutch VAT registration under Tax in the Stripe dashboard: without a registration Stripe
+silently calculates no VAT. Add your own VAT number to invoices in the dashboard's invoice
+settings.
+
 For local testing, the Stripe CLI can forward events:
 `stripe listen --forward-to localhost:8000/api/v1/billing/webhook`.
 

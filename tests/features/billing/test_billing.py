@@ -500,6 +500,8 @@ def test_checkout_creates_stripe_session(auth_as, a_project, stripe_api):
     assert form["mode"] == "payment"
     assert form["line_items[0][price_data][unit_amount]"] == "12900"
     assert form["line_items[0][price_data][currency]"] == "eur"
+    assert form["line_items[0][price_data][tax_behavior]"] == "inclusive"
+    assert form["tax_id_collection[enabled]"] == "true"
     assert form["metadata[project_id]"] == str(project.id)
     assert form["metadata[tier]"] == "pass_1000"
     assert form["metadata[kind]"] == "new"
