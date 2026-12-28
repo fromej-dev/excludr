@@ -9,6 +9,7 @@ development, self-hosting and the existing tests run without limits.
 """
 
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -38,6 +39,17 @@ PASS_GRANTED = "billing.pass_granted"
 PASS_CHANGED = "billing.pass_changed"
 PASS_REFUNDED = "billing.pass_refunded"
 PAYMENT_REFUNDED = "billing.payment_refunded"
+PAYMENT_NEEDS_REVIEW = "billing.payment_needs_review"
+PAYMENT_FAILED = "billing.payment_failed"
+PAYMENT_DISPUTED = "billing.payment_disputed"
+DISPUTE_WON = "billing.dispute_won"
+DISPUTE_LOST = "billing.dispute_lost"
+
+# Stripe's minimum is 30 minutes; the margin covers clock drift. Short, because
+# the price depends on the plan the project has when checkout starts.
+CHECKOUT_LIFETIME_SECONDS = 31 * 60
+# Tags this checkout flow in the Stripe dashboard
+CHECKOUT_INTEGRATION_ID = "hosted_web_0001"
 
 
 class BillingError(Exception):
@@ -54,6 +66,10 @@ class ReadOnlyProjectError(BillingError):
 
 class PlanRequiredError(BillingError):
     pass
+
+
+class EventNotReadyError(Exception):
+    """An event refers to a payment not recorded yet; Stripe should send it again."""
 
 
 READ_ONLY_MESSAGE = (
@@ -413,8 +429,19 @@ async def create_checkout(
         if option["kind"] != "upgrade"
         else (f"Upgrade to {option['label'][0].lower()}{option['label'][1:]}")
     )
+    metadata = {
+        "project_id": project.id,
+        "tier": tier_code,
+        "kind": option["kind"],
+        "user_id": user.id,
+    }
+    if option["kind"] == "upgrade":
+        plan = get_plan(session, project.id)
+        metadata["from_tier"] = plan.tier if plan else None
     params: dict[str, Any] = {
         "mode": "payment",
+        "expires_at": int(time.time()) + CHECKOUT_LIFETIME_SECONDS,
+        "integration_identifier": CHECKOUT_INTEGRATION_ID,
         "client_reference_id": str(project.id),
         "customer_email": user.email,
         "success_url": f"{base}/projects/{project.id}?billing=success",
@@ -433,12 +460,9 @@ async def create_checkout(
             }
         ],
         "invoice_creation": {"enabled": True},
-        "metadata": {
-            "project_id": project.id,
-            "tier": tier_code,
-            "kind": option["kind"],
-            "user_id": user.id,
-        },
+        "metadata": metadata,
+        # Copied to the charge, so refund events can be recognised as ours
+        "payment_intent_data": {"metadata": metadata},
     }
     if settings.stripe_automatic_tax:
         params["automatic_tax"] = {"enabled": True}
@@ -454,58 +478,155 @@ PAID_EVENTS = frozenset(
 
 
 def handle_event(session: Session, event: dict[str, Any]) -> str:
-    """Apply a verified Stripe event once. Returns what happened (for logs/tests)."""
+    """Apply a verified Stripe event once. Returns what happened (for logs/tests).
+
+    Raises:
+        EventNotReadyError: the payment it is about is not recorded yet. Nothing
+            is stored, so the event is applied when Stripe sends it again.
+    """
     event_id = event.get("id")
     if not event_id:
         return "ignored"
     if session.get(StripeEvent, event_id) is not None:
         return "duplicate"
-    session.add(StripeEvent(id=event_id, type=str(event.get("type", ""))[:100]))
-    outcome = "ignored"
+    event_type = str(event.get("type", ""))
     obj = (event.get("data") or {}).get("object") or {}
-    if event.get("type") in PAID_EVENTS:
+    if event_type == "charge.refunded" and _is_ours(obj.get("metadata") or {}):
+        # Stripe does not promise any order: the payment may still be on its way
+        if _find_payment(session, obj.get("payment_intent")) is None:
+            raise EventNotReadyError("Refund of a payment that is not recorded yet")
+    session.add(StripeEvent(id=event_id, type=event_type[:100]))
+    outcome = "ignored"
+    if event_type in PAID_EVENTS:
         if obj.get("payment_status") == "paid":
             outcome = _apply_checkout(session, obj)
-    elif event.get("type") == "charge.refunded":
+    elif event_type == "checkout.session.async_payment_failed":
+        outcome = _record_failed_payment(session, obj)
+    elif event_type == "charge.refunded":
         outcome = _apply_refund(session, obj)
+    elif event_type == "charge.dispute.created":
+        outcome = _open_dispute(session, obj)
+    elif event_type == "charge.dispute.closed":
+        outcome = _close_dispute(session, obj)
     session.commit()
     return outcome
 
 
-def _apply_checkout(session: Session, checkout: dict[str, Any]) -> str:
-    metadata = checkout.get("metadata") or {}
-    tier = plans.TIERS.get(metadata.get("tier", ""))
+def _is_ours(metadata: dict[str, Any]) -> bool:
+    """Whether Stripe metadata was set by :func:`create_checkout`.
+
+    The Stripe account may also sell other things.
+    """
+    return bool(metadata.get("project_id") and metadata.get("tier"))
+
+
+def _int_or_none(value: Any) -> Optional[int]:
     try:
-        project = session.get(Project, int(metadata.get("project_id", "")))
-        user_id = int(metadata["user_id"]) if metadata.get("user_id") else None
-    except ValueError:
-        project, user_id = None, None
-    if tier is None or project is None:
-        logger.error("Paid checkout %s has unusable metadata", checkout.get("id"))
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _lock_project(session: Session, project_id: Optional[int]) -> Optional[Project]:
+    """The project, locked so payments for it are applied one at a time."""
+    if project_id is None:
+        return None
+    return session.exec(
+        select(Project).where(Project.id == project_id).with_for_update()
+    ).first()
+
+
+def _review_reason(
+    plan: Optional[ProjectPlan],
+    tier: Optional[plans.Tier],
+    metadata: dict[str, Any],
+    now: datetime,
+) -> Optional[str]:
+    """Why a paid checkout no longer fits the project's plan, or None if it does.
+
+    The plan can change between starting a checkout and paying it.
+    """
+    if tier is None:
+        return "unknown_tier"
+    active = is_active(plan, now)
+    if metadata.get("kind") == "upgrade":
+        if not active:
+            return "upgrade_without_active_pass"
+        if metadata.get("from_tier") not in (None, "", plan.tier):
+            return "pass_changed_since_checkout"
+        if plan.fulltext_limit >= tier.fulltext_limit:
+            return "already_upgraded"
+    elif active and plan.tier != tier.code:
+        return "other_pass_active"
+    return None
+
+
+def _apply_checkout(session: Session, checkout: dict[str, Any]) -> str:
+    """Record a paid checkout and apply its pass.
+
+    The payment is always recorded. If the pass cannot be applied, it is marked
+    ``needs_review`` for an admin to refund it or change the pass by hand.
+    """
+    metadata = checkout.get("metadata") or {}
+    if not _is_ours(metadata):
+        logger.warning("Paid checkout %s is not a review pass", checkout.get("id"))
         return "ignored"
+    project = _lock_project(session, _int_or_none(metadata["project_id"]))
     existing = session.exec(
         select(Payment).where(Payment.stripe_checkout_session_id == checkout.get("id"))
     ).first()
     if existing is not None:
         return "duplicate"  # same checkout reported by another event
-    amount = int(checkout.get("amount_total") or 0)
+    user_id = _int_or_none(metadata.get("user_id"))
+    if user_id is not None and session.get(User, user_id) is None:
+        user_id = None  # account deleted since
+    tier = plans.TIERS.get(metadata["tier"])
     now = _now()
-    plan = get_plan(session, project.id)
-    active = is_active(plan, now)
-    session.add(
-        Payment(
-            project_id=project.id,
-            project_name=project.name[:100],
-            user_id=user_id,
-            stripe_checkout_session_id=str(checkout.get("id")),
-            stripe_payment_intent=checkout.get("payment_intent"),
-            tier=tier.code,
-            kind=str(metadata.get("kind") or "new")[:20],
-            amount_cents=amount,
-            currency=str(checkout.get("currency") or plans.CURRENCY)[:3],
-            plan_before=_snapshot(plan),
-        )
+    plan = get_plan(session, project.id) if project else None
+    reason = (
+        _review_reason(plan, tier, metadata, now) if project else "project_not_found"
     )
+    amount = int(checkout.get("amount_total") or 0)
+    payment = Payment(
+        project_id=project.id if project else None,
+        project_name=(project.name if project else f"Project {metadata['project_id']}")[
+            :100
+        ],
+        user_id=user_id,
+        stripe_checkout_session_id=str(checkout.get("id")),
+        stripe_payment_intent=checkout.get("payment_intent"),
+        tier=str(metadata["tier"])[:20],
+        kind=str(metadata.get("kind") or "new")[:20],
+        amount_cents=amount,
+        currency=str(checkout.get("currency") or plans.CURRENCY)[:3],
+        status=PaymentStatus.needs_review if reason else PaymentStatus.paid,
+        applied=reason is None,
+        plan_before=_snapshot(plan),
+    )
+    session.add(payment)
+    details = {
+        "tier": payment.tier,
+        "amount_cents": amount,
+        "checkout": checkout.get("id"),
+    }
+    if reason or project is None or tier is None:
+        logger.error(
+            "Paid checkout %s needs review, no pass applied: %s",
+            checkout.get("id"),
+            reason,
+        )
+        if project is not None:
+            audit.record_event(
+                session,
+                project.id,
+                PAYMENT_NEEDS_REVIEW,
+                "payment",
+                None,
+                user_id,
+                {**details, "reason": reason},
+            )
+        return PAYMENT_NEEDS_REVIEW
+    active = is_active(plan, now)
     if plan is None:
         plan = ProjectPlan(
             project_id=project.id,
@@ -515,10 +636,10 @@ def _apply_checkout(session: Session, checkout: dict[str, Any]) -> str:
             expires_at=now,
             source=PlanSource.stripe,
         )
-    if metadata.get("kind") == "upgrade" and plan.id is not None:
+    if metadata.get("kind") == "upgrade":
         # Paid the difference: bigger limit, same expiry date.
         plan.tier = tier.code
-        plan.fulltext_limit = max(plan.fulltext_limit, tier.fulltext_limit)
+        plan.fulltext_limit = tier.fulltext_limit
         action = PASS_UPGRADED
     elif active:
         # The same pass bought again while running: add another term.
@@ -539,15 +660,29 @@ def _apply_checkout(session: Session, checkout: dict[str, Any]) -> str:
     plan.updated_at = now
     session.add(plan)
     audit.record_event(
-        session,
-        project.id,
-        action,
-        "project_plan",
-        None,
-        user_id,
-        {"tier": tier.code, "amount_cents": amount, "checkout": checkout.get("id")},
+        session, project.id, action, "project_plan", None, user_id, details
     )
     return action
+
+
+def _record_failed_payment(session: Session, checkout: dict[str, Any]) -> str:
+    """A delayed payment (e.g. a bank debit) failed. No pass was given for it."""
+    metadata = checkout.get("metadata") or {}
+    project_id = _int_or_none(metadata.get("project_id"))
+    if not _is_ours(metadata) or project_id is None:
+        return "ignored"
+    if session.get(Project, project_id) is None:
+        return "ignored"
+    audit.record_event(
+        session,
+        project_id,
+        PAYMENT_FAILED,
+        "payment",
+        None,
+        None,
+        {"tier": metadata["tier"], "checkout": checkout.get("id")},
+    )
+    return PAYMENT_FAILED
 
 
 def _snapshot(plan: Optional[ProjectPlan]) -> Optional[dict[str, Any]]:
@@ -562,43 +697,114 @@ def _snapshot(plan: Optional[ProjectPlan]) -> Optional[dict[str, Any]]:
     }
 
 
+def _find_payment(session: Session, intent: Optional[str]) -> Optional[Payment]:
+    """The payment of a Stripe payment intent, with its project locked."""
+    if not intent:
+        return None
+    query = select(Payment).where(Payment.stripe_payment_intent == intent)
+    payment = session.exec(query).first()
+    if payment is not None and payment.project_id is not None:
+        _lock_project(session, payment.project_id)
+        session.refresh(payment)
+    return payment
+
+
+def _refund_status(payment: Payment) -> PaymentStatus:
+    if payment.refunded_cents >= payment.amount_cents:
+        return PaymentStatus.refunded
+    if payment.refunded_cents:
+        return PaymentStatus.partially_refunded
+    return PaymentStatus.paid if payment.applied else PaymentStatus.needs_review
+
+
+def _record_payment_event(
+    session: Session, payment: Payment, action: str, details: dict[str, Any]
+) -> str:
+    session.add(payment)
+    if payment.project_id is not None:
+        audit.record_event(
+            session,
+            payment.project_id,
+            action,
+            "payment",
+            payment.id,
+            None,
+            {"payment_id": payment.id, **details},
+        )
+    return action
+
+
+def _undo_payment(session: Session, payment: Payment) -> bool:
+    """Put the plan back as it was before ``payment``, if that is still possible.
+
+    Not for payments that never changed the plan or that later ones built on: an
+    admin then adjusts the pass by hand if needed.
+    """
+    if payment.project_id is None or not payment.applied:
+        return False
+    latest_id = session.exec(
+        select(func.max(Payment.id)).where(
+            Payment.project_id == payment.project_id, Payment.applied
+        )
+    ).one()
+    if latest_id != payment.id:
+        return False
+    _restore_plan(session, payment.project_id, payment.plan_before)
+    return True
+
+
 def _apply_refund(session: Session, charge: dict[str, Any]) -> str:
     """Record a Stripe refund; a full refund of the latest payment undoes it."""
     intent = charge.get("payment_intent")
-    payment = (
-        session.exec(
-            select(Payment).where(Payment.stripe_payment_intent == intent)
-        ).first()
-        if intent
-        else None
-    )
+    payment = _find_payment(session, intent)
     if payment is None:
         logger.warning("Refund for unknown payment intent %s", intent)
         return "ignored"
     payment.refunded_cents = int(charge.get("amount_refunded") or 0)
-    full = payment.refunded_cents >= payment.amount_cents
-    payment.status = (
-        PaymentStatus.refunded if full else PaymentStatus.partially_refunded
-    )
-    session.add(payment)
-    if payment.project_id is None:
-        return PAYMENT_REFUNDED
-    details = {"payment_id": payment.id, "refunded_cents": payment.refunded_cents}
-    latest_id = session.exec(
-        select(func.max(Payment.id)).where(Payment.project_id == payment.project_id)
-    ).one()
-    if not full or latest_id != payment.id:
-        # Partial refunds, and refunds of a payment later ones built on, leave
-        # the plan alone: an admin adjusts it by hand if needed.
+    payment.status = _refund_status(payment)
+    details: dict[str, Any] = {"refunded_cents": payment.refunded_cents}
+    # Partial refunds leave the plan alone.
+    if payment.status == PaymentStatus.refunded and _undo_payment(session, payment):
+        action = PASS_REFUNDED
+    else:
         details["plan_unchanged"] = True
         action = PAYMENT_REFUNDED
-    else:
-        _restore_plan(session, payment.project_id, payment.plan_before)
-        action = PASS_REFUNDED
-    audit.record_event(
-        session, payment.project_id, action, "payment", payment.id, None, details
+    return _record_payment_event(session, payment, action, details)
+
+
+def _open_dispute(session: Session, dispute: dict[str, Any]) -> str:
+    """Flag a chargeback. The pass stays until the dispute is lost."""
+    payment = _find_payment(session, dispute.get("payment_intent"))
+    if payment is None or payment.status == PaymentStatus.dispute_lost:
+        return "ignored"  # not ours, or the closing event arrived first
+    payment.status = PaymentStatus.disputed
+    logger.warning("Payment %s is disputed", payment.id)
+    return _record_payment_event(
+        session, payment, PAYMENT_DISPUTED, {"reason": dispute.get("reason")}
     )
-    return action
+
+
+def _close_dispute(session: Session, dispute: dict[str, Any]) -> str:
+    """Settle a dispute: losing the full amount undoes the payment like a refund."""
+    payment = _find_payment(session, dispute.get("payment_intent"))
+    if payment is None or payment.status == PaymentStatus.dispute_lost:
+        return "ignored"
+    if dispute.get("status") != "lost":  # won, or an inquiry that was closed
+        payment.status = _refund_status(payment)
+        return _record_payment_event(
+            session, payment, DISPUTE_WON, {"status": dispute.get("status")}
+        )
+    payment.refunded_cents = min(
+        payment.amount_cents,
+        payment.refunded_cents + int(dispute.get("amount") or 0),
+    )
+    payment.status = PaymentStatus.dispute_lost
+    full = payment.refunded_cents >= payment.amount_cents
+    undone = full and _undo_payment(session, payment)
+    details: dict[str, Any] = {"lost_cents": dispute.get("amount")}
+    if not undone:
+        details["plan_unchanged"] = True
+    return _record_payment_event(session, payment, DISPUTE_LOST, details)
 
 
 def _restore_plan(

@@ -12,6 +12,7 @@ from app.features.projects.permissions import OwnerAccessAnyState, ViewerAccess
 from app.features.users.models import User
 from . import services as billing
 from . import stripe_client
+from .models import StripeEvent
 from .schemas import (
     AccountBilling,
     BillingStatus,
@@ -87,7 +88,12 @@ async def stripe_webhook(request: Request, session: SessionDep):
         raise HTTPException(status_code=400, detail="Invalid signature") from e
     try:
         outcome = billing.handle_event(session, event)
+    except billing.EventNotReadyError as e:
+        logger.warning("Stripe event %s must be sent again: %s", event.get("id"), e)
+        raise HTTPException(status_code=409, detail="Not ready, retry later") from e
     except IntegrityError:
-        session.rollback()  # the same event arrived concurrently
-        outcome = "duplicate"
+        session.rollback()
+        if session.get(StripeEvent, event.get("id")) is None:
+            raise  # not a repeat: fail, so Stripe sends the event again
+        outcome = "duplicate"  # the same event arrived concurrently
     return {"received": True, "outcome": outcome}

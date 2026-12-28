@@ -54,6 +54,9 @@ class PaymentStatus(str, Enum):
     paid = "paid"
     partially_refunded = "partially_refunded"
     refunded = "refunded"
+    needs_review = "needs_review"  # paid, but no pass could be applied
+    disputed = "disputed"  # chargeback open, the pass stays until it is lost
+    dispute_lost = "dispute_lost"
 
 
 class Payment(SQLModel, table=True):
@@ -61,6 +64,8 @@ class Payment(SQLModel, table=True):
 
     ``plan_before`` snapshots the project's plan before this payment was applied
     (null: the project had none), so a full refund can undo exactly this payment.
+    ``applied`` is false when the payment did not change a plan (see
+    ``PaymentStatus.needs_review``); refunding it then leaves the plan alone.
     """
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -83,6 +88,7 @@ class Payment(SQLModel, table=True):
     status: str = Field(
         default=PaymentStatus.paid, max_length=20, description="PaymentStatus"
     )
+    applied: bool = Field(default=True)
     plan_before: Optional[dict[str, Any]] = Field(default=None, sa_column=Column(JSON))
     created_at: datetime = Field(
         default_factory=_utcnow, sa_type=DateTime(timezone=True), nullable=False

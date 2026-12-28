@@ -12,13 +12,19 @@ from urllib.parse import parse_qsl
 
 import httpx
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
 from app.core.config import Settings
 from app.features.audit.models import AuditEvent
 from app.features.billing import services as billing
 from app.features.billing import stripe_client
-from app.features.billing.models import PlanSource, ProjectPlan, StripeEvent
+from app.features.billing.models import (
+    Payment,
+    PlanSource,
+    ProjectPlan,
+    StripeEvent,
+)
 from app.features.criteria.models import Criterion, CriterionType
 from app.features.research.models import Article, ArticleStatus
 from app.features.screening import flows
@@ -497,6 +503,10 @@ def test_checkout_creates_stripe_session(auth_as, a_project, stripe_api):
     assert form["metadata[project_id]"] == str(project.id)
     assert form["metadata[tier]"] == "pass_1000"
     assert form["metadata[kind]"] == "new"
+    assert form["payment_intent_data[metadata][project_id]"] == str(project.id)
+    assert request.headers["Stripe-Version"] == stripe_client.STRIPE_API_VERSION
+    # Stripe accepts 30 minutes to 24 hours
+    assert 30 * 60 < int(form["expires_at"]) - time.time() < 35 * 60
     assert form["customer_email"] == user.email
     assert form["invoice_creation[enabled]"] == "true"
     assert "automatic_tax[enabled]" not in form
@@ -522,6 +532,7 @@ def test_upgrade_charges_the_difference(auth_as, a_project, session, stripe_api)
     form = _form(calls[0])
     assert form["line_items[0][price_data][unit_amount]"] == "8000"
     assert form["metadata[kind]"] == "upgrade"
+    assert form["metadata[from_tier]"] == "pass_250"
 
 
 def test_checkout_rejects_tiers_not_on_offer(auth_as, a_project, session, stripe_api):
@@ -669,9 +680,169 @@ def test_webhook_rejects_bad_signatures(client, a_user, a_project, session):
     assert billing.get_plan(session, project.id) is None
 
 
-def test_webhook_ignores_unknown_projects(client):
-    event = _paid_event(type("P", (), {"id": 999999, "owner_id": 1})())
+def _only_payment(session) -> Payment:
+    return session.exec(select(Payment)).one()
+
+
+def test_payment_for_a_deleted_project_is_recorded(client, session):
+    event = _paid_event(type("P", (), {"id": 999999, "owner_id": 999999})())
+    assert _webhook(client, event).json()["outcome"] == billing.PAYMENT_NEEDS_REVIEW
+    payment = _only_payment(session)
+    assert (payment.status, payment.applied) == ("needs_review", False)
+    assert (payment.project_id, payment.user_id) == (None, None)
+    assert payment.amount_cents == 4900
+
+
+def test_webhook_ignores_checkouts_of_other_products(client, session):
+    event = _paid_event(type("P", (), {"id": 1, "owner_id": 1})(), metadata={})
     assert _webhook(client, event).json()["outcome"] == "ignored"
+    assert session.exec(select(Payment)).all() == []
+
+
+@pytest.mark.parametrize(
+    "plan,paid,reason",
+    [
+        (  # upgrade paid after the pass ended
+            {"expires_in_days": -1},
+            {"tier": "pass_1000", "kind": "upgrade"},
+            "upgrade_without_active_pass",
+        ),
+        (  # upgrade paid after the pass was refunded
+            None,
+            {"tier": "pass_1000", "kind": "upgrade"},
+            "upgrade_without_active_pass",
+        ),
+        (  # small pass paid from an old tab while the big one runs
+            {"limit": 1000, "tier": "pass_1000"},
+            {"tier": "pass_250", "kind": "new"},
+            "other_pass_active",
+        ),
+        (  # the same upgrade paid twice
+            {"limit": 1000, "tier": "pass_1000"},
+            {"tier": "pass_1000", "kind": "upgrade"},
+            "already_upgraded",
+        ),
+        (None, {"tier": "pass_old", "kind": "new"}, "unknown_tier"),
+    ],
+)
+def test_outdated_checkout_is_recorded_for_review(
+    client, a_user, a_project, session, plan, paid, reason
+):
+    project = a_project(a_user())
+    if plan is not None:
+        _give_plan(session, project, **plan)
+    before = billing._snapshot(billing.get_plan(session, project.id))
+
+    res = _webhook(client, _paid_event(project, payment_intent="pi_1", **paid))
+    assert res.json()["outcome"] == billing.PAYMENT_NEEDS_REVIEW
+    session.expire_all()
+    assert billing._snapshot(billing.get_plan(session, project.id)) == before
+    payment = _only_payment(session)
+    assert (payment.status, payment.applied) == ("needs_review", False)
+    audit_event = session.exec(
+        select(AuditEvent).where(AuditEvent.action == billing.PAYMENT_NEEDS_REVIEW)
+    ).one()
+    assert audit_event.details["reason"] == reason
+
+    # Refunding it does not touch the plan either
+    res = _webhook(client, _charge_event("charge.refunded", amount_refunded=4900))
+    assert res.json()["outcome"] == billing.PAYMENT_REFUNDED
+    session.expire_all()
+    assert billing._snapshot(billing.get_plan(session, project.id)) == before
+    assert _only_payment(session).status == "refunded"
+
+
+def test_upgrade_from_another_tier_needs_review(client, a_user, a_project, session):
+    project = a_project(a_user())
+    _give_plan(session, project)
+    event = _paid_event(project, tier="pass_1000", kind="upgrade")
+    event["data"]["object"]["metadata"]["from_tier"] = "pass_500"
+    assert _webhook(client, event).json()["outcome"] == billing.PAYMENT_NEEDS_REVIEW
+
+
+def test_payment_by_a_deleted_user_still_activates(client, a_user, a_project, session):
+    project = a_project(a_user())
+    event = _paid_event(project)
+    event["data"]["object"]["metadata"]["user_id"] = "999999"
+    assert _webhook(client, event).json()["outcome"] == billing.PASS_ACTIVATED
+    assert _only_payment(session).user_id is None
+
+
+def _charge_event(event_type, event_id="evt_charge", **obj):
+    return {
+        "id": event_id,
+        "type": event_type,
+        "data": {"object": {"payment_intent": "pi_1", **obj}},
+    }
+
+
+def test_refund_before_its_payment_is_sent_again(client, a_user, a_project, session):
+    project = a_project(a_user())
+    paid = _paid_event(project, payment_intent="pi_1")
+    refund = _charge_event(
+        "charge.refunded",
+        amount_refunded=4900,
+        metadata=paid["data"]["object"]["metadata"],
+    )
+    assert _webhook(client, refund).status_code == 409
+    assert session.get(StripeEvent, "evt_charge") is None
+    _webhook(client, paid)
+    assert _webhook(client, refund).json()["outcome"] == billing.PASS_REFUNDED
+    session.expire_all()
+    assert billing.get_plan(session, project.id) is None
+
+
+def test_lost_dispute_undoes_the_pass(client, a_user, a_project, session):
+    project = a_project(a_user())
+    _webhook(client, _paid_event(project, payment_intent="pi_1"))
+    opened = _charge_event("charge.dispute.created", "evt_d1", amount=4900)
+    assert _webhook(client, opened).json()["outcome"] == billing.PAYMENT_DISPUTED
+    session.expire_all()
+    assert _only_payment(session).status == "disputed"
+    assert billing.is_active(billing.get_plan(session, project.id))
+
+    lost = _charge_event("charge.dispute.closed", "evt_d2", amount=4900, status="lost")
+    assert _webhook(client, lost).json()["outcome"] == billing.DISPUTE_LOST
+    session.expire_all()
+    payment = _only_payment(session)
+    assert (payment.status, payment.refunded_cents) == ("dispute_lost", 4900)
+    assert billing.get_plan(session, project.id) is None
+
+    late = _charge_event("charge.dispute.created", "evt_d3", amount=4900)
+    assert _webhook(client, late).json()["outcome"] == "ignored"
+
+
+def test_won_dispute_keeps_the_pass(client, a_user, a_project, session):
+    project = a_project(a_user())
+    _webhook(client, _paid_event(project, payment_intent="pi_1"))
+    _webhook(client, _charge_event("charge.dispute.created", "evt_d1", amount=4900))
+    won = _charge_event("charge.dispute.closed", "evt_d2", amount=4900, status="won")
+    assert _webhook(client, won).json()["outcome"] == billing.DISPUTE_WON
+    session.expire_all()
+    assert _only_payment(session).status == "paid"
+    assert billing.is_active(billing.get_plan(session, project.id))
+
+
+def test_failed_delayed_payment_is_logged(client, a_user, a_project, session):
+    project = a_project(a_user())
+    event = _paid_event(project, payment_status="unpaid")
+    event["type"] = "checkout.session.async_payment_failed"
+    assert _webhook(client, event).json()["outcome"] == billing.PAYMENT_FAILED
+    assert billing.get_plan(session, project.id) is None
+    assert session.exec(select(Payment)).all() == []
+
+
+def test_conflicting_event_is_not_reported_as_duplicate(
+    client, a_user, a_project, monkeypatch
+):
+    """Only a repeated event may be acknowledged; other conflicts must be retried."""
+
+    def conflict(*_):
+        raise IntegrityError("insert", {}, Exception("unique"))
+
+    monkeypatch.setattr(billing, "handle_event", conflict)
+    with pytest.raises(IntegrityError):
+        _webhook(client, _paid_event(a_project(a_user())))
 
 
 def test_verify_webhook_accepts_any_matching_v1():
