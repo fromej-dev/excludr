@@ -2,20 +2,25 @@ from datetime import datetime, timezone, timedelta
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, HTTPException
-from fastapi.security import OAuth2PasswordBearer
+from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import InvalidTokenError
-from app.core.security import verify_password as _verify_password
 from starlette import status
 
 from app.core.config import get_settings
-from .schemas import Token, TokenData
+from app.core.email import email_configured
+from app.core.rate_limit import login_rate_limiter
+from .codes import EmailCodeServiceDep, TooManyCodesError
+from .models import CodePurpose
+from .schemas import CodeSent, Token, TokenData
 from ..users.models import User
 from ..users.services import UserServiceDep
 
 settings = get_settings()
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{settings.api_prefix}/auth/token")
+bearer_scheme = HTTPBearer()
+
+INVALID_CODE = "This code is incorrect or has expired"
 
 
 ACCESS_TOKEN_TYPE = "access"
@@ -59,8 +64,48 @@ def issue_tokens(user: User) -> Token:
     )
 
 
-def verify_password(plain_password, user: User):
-    return _verify_password(plain_password, user.hashed_password)
+def issue_code(
+    request: Request,
+    codes: EmailCodeServiceDep,
+    email: str,
+    purpose: CodePurpose,
+    *,
+    user: User | None = None,
+    name: str | None = None,
+    usable: bool = True,
+) -> tuple[CodeSent, str]:
+    """Create an emailed code, throttled per client IP and per address.
+
+    Raises:
+        HTTPException: 503 when email is not configured, 429 when throttled. Both
+            are the same whether or not the address has an account.
+    """
+    if not email_configured():
+        raise HTTPException(
+            status_code=503, detail="Email is not configured on this server"
+        )
+    key = f"code|{request.client.host if request.client else 'unknown'}"
+    window = settings.login_rate_limit_window_seconds
+    if login_rate_limiter.is_limited(key, settings.login_rate_limit_attempts, window):
+        raise _too_many_codes(login_rate_limiter.retry_after(key, window))
+    login_rate_limiter.record(key, window)
+    try:
+        row, code = codes.issue(email, purpose, user=user, name=name, usable=usable)
+    except TooManyCodesError as e:
+        raise _too_many_codes(e.retry_after) from None
+    sent = CodeSent(
+        challenge_id=row.challenge_id,
+        expires_in=settings.email_code_expire_minutes * 60,
+    )
+    return sent, code
+
+
+def _too_many_codes(retry_after: int) -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail="Too many codes requested. Please try again later.",
+        headers={"Retry-After": str(retry_after)},
+    )
 
 
 def verify_token_and_get_user(
@@ -90,13 +135,16 @@ def verify_token_and_get_user(
     return user
 
 
-def get_current_user(token: Annotated[str, Depends(oauth2_scheme)], us: UserServiceDep):
+def get_current_user(
+    bearer: Annotated[HTTPAuthorizationCredentials, Depends(bearer_scheme)],
+    us: UserServiceDep,
+):
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    user = verify_token_and_get_user(token, us)
+    user = verify_token_and_get_user(bearer.credentials, us)
     if user is None:
         raise credentials_exception
     return user

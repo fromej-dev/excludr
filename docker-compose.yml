@@ -33,6 +33,9 @@ services:
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY to a long random string}
       PREFECT_API_URL: http://prefect-server:4200/api
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Needed to sign in: codes are sent by email (see README)
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-Excludr <noreply@excludr.nl>}
     ports:
       - "8000:8000"
     depends_on:

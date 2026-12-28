@@ -1,10 +1,9 @@
 import { test, expect, generateRisContent } from './fixtures'
 
 test.describe.serial('Complete Systematic Review Workflow', () => {
-  test('complete systematic review workflow', async ({ page }) => {
+  test('complete systematic review workflow', async ({ page, pageHelper }) => {
     const uid = Math.random().toString(36).slice(2, 10)
     const userEmail = `researcher_${uid}@example.com`
-    const userPassword = 'SecurePass123!'
     const userName = `Researcher ${uid}`
 
     // ========================================
@@ -14,9 +13,7 @@ test.describe.serial('Complete Systematic Review Workflow', () => {
 
     await page.locator('#name').fill(userName)
     await page.locator('#email').fill(userEmail)
-    await page.locator('#password').fill(userPassword)
-    await page.locator('#confirm-password').fill(userPassword)
-    await page.locator('button[type="submit"]').click()
+    await pageHelper.enterCode(userEmail, () => page.locator('button[type="submit"]').click())
 
     // Assert redirect to dashboard
     await page.waitForURL('/dashboard', { timeout: 10_000 })

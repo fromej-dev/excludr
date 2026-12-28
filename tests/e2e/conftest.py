@@ -22,7 +22,6 @@ from app.features.projects.models import Project
 from app.features.research.models import Article, ArticleStatus
 from app.features.screening.models import ScreeningStage
 from app.features.users.models import User
-from app.features.users.services import UserService
 from app.main import app
 
 settings = get_settings()
@@ -77,18 +76,13 @@ def client_fixture(session: Session):
         app.dependency_overrides.clear()
 
 
-@pytest.fixture(name="hashed_password", scope="session")
-def hashed_password_fixture():
-    return UserService.hash_password("test_password")
-
-
 # ---------------------------------------------------------------------------
 # Low-level factories
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture(name="a_user")
-def a_user_fixture(session: Session, faker, hashed_password) -> Callable[[], User]:
+def a_user_fixture(session: Session, faker) -> Callable[[], User]:
     """Factory that creates and persists a new user."""
 
     def _a_user():
@@ -96,7 +90,6 @@ def a_user_fixture(session: Session, faker, hashed_password) -> Callable[[], Use
         user = User(
             name=faker.name(),
             email=f"{unique_id}_{faker.email()}",
-            hashed_password=hashed_password,
         )
         session.add(user)
         session.commit()

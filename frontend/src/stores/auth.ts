@@ -1,59 +1,31 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useApi } from '@/composables/useApi'
-import type { User, LoginCredentials, RegisterData, TokenResponse } from '@/types'
+import type { CodeSent, User, RegisterData, TokenResponse } from '@/types'
 
 export const useAuthStore = defineStore('auth', () => {
-  const { get, post, patch, put, setToken, clearToken, getToken } = useApi()
+  const { get, post, patch, setToken, clearToken, getToken } = useApi()
 
   const user = ref<User | null>(null)
-  const loading = ref(false)
   const error = ref<string | null>(null)
 
   const isAuthenticated = computed(() => !!user.value && !!getToken())
 
-  const login = async (credentials: LoginCredentials) => {
-    loading.value = true
-    error.value = null
-
-    try {
-      // API expects form data for /auth/token
-      const formData = new URLSearchParams()
-      formData.append('username', credentials.username)
-      formData.append('password', credentials.password)
-
-      const response = await post<TokenResponse>('/auth/token', formData, {
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-      })
-
-      setToken(response.access_token, response.refresh_token)
-      await fetchCurrentUser()
-      return true
-    } catch (err: any) {
-      error.value = err.response?.data?.detail || 'Login failed'
-      return false
-    } finally {
-      loading.value = false
-    }
+  const useTokens = async (tokens: TokenResponse) => {
+    setToken(tokens.access_token, tokens.refresh_token)
+    await fetchCurrentUser()
   }
 
-  const register = async (data: RegisterData) => {
-    loading.value = true
-    error.value = null
+  /** Email a sign-in code. Throws on failure. */
+  const requestCode = (email: string) => post<CodeSent>('/auth/code', { email })
 
-    try {
-      await post<User>('/auth/register', data)
-      // After registration, automatically log in
-      await login({ username: data.email, password: data.password })
-      return true
-    } catch (err: any) {
-      error.value = err.response?.data?.detail || 'Registration failed'
-      return false
-    } finally {
-      loading.value = false
-    }
+  /** Email a code that creates the account once it is entered. Throws on failure. */
+  const register = (data: RegisterData) => post<CodeSent>('/auth/register', data)
+
+  /** Sign in (or finish signing up) with an emailed code. Throws on failure. */
+  const login = async (challengeId: string, code: string) => {
+    await useTokens(await post<TokenResponse>('/auth/token', { challenge_id: challengeId, code }))
+    if (!user.value) throw new Error('Could not load your account. Please try again.')
   }
 
   const fetchCurrentUser = async () => {
@@ -71,15 +43,12 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = await patch<User>('/users/me', { name })
   }
 
-  /** Change the sign-in email; the API returns new tokens since tokens name the email. */
-  const changeEmail = async (email: string, currentPassword: string) => {
-    const tokens = await put<TokenResponse>('/users/me/email', { email, current_password: currentPassword })
-    setToken(tokens.access_token, tokens.refresh_token)
-    await fetchCurrentUser()
-  }
+  /** Email a code to the new address; the change happens in confirmEmail. */
+  const changeEmail = (email: string) => post<CodeSent>('/users/me/email', { email })
 
-  const changePassword = async (currentPassword: string, newPassword: string) => {
-    await put<void>('/users/me/password', { current_password: currentPassword, new_password: newPassword })
+  /** Switch to the new address; the API returns new tokens since tokens name the email. */
+  const confirmEmail = async (challengeId: string, code: string) => {
+    await useTokens(await post<TokenResponse>('/users/me/email/confirm', { challenge_id: challengeId, code }))
   }
 
   const logout = () => {
@@ -95,15 +64,15 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     user,
-    loading,
     error,
     isAuthenticated,
-    login,
+    requestCode,
     register,
+    login,
     logout,
     initialize,
     updateProfile,
     changeEmail,
-    changePassword,
+    confirmEmail,
   }
 })

@@ -11,11 +11,23 @@ class Settings(BaseSettings):
     secret_key: str
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 15
-    refresh_token_expire_days: int = 7
+    refresh_token_expire_days: int = 30
 
-    # Login rate limiting (in-memory sliding window per client IP + email)
-    login_rate_limit_attempts: int = 10
+    # Sign-in codes. Requests are limited per client IP (in-memory sliding window; keep
+    # it roomy, a whole university can share one address) and per email address.
+    login_rate_limit_attempts: int = 30
     login_rate_limit_window_seconds: int = 300
+    email_code_expire_minutes: int = 10
+    email_code_max_attempts: int = 5
+    email_codes_per_hour: int = 5
+    email_codes_per_day: int = 20
+
+    # Email through Resend. Nobody can sign in without RESEND_API_KEY, or in
+    # development EMAIL_DEV_OUTBOX: a file that emails are written to instead.
+    resend_api_key: Optional[str] = None
+    # The domain must be verified in Resend
+    email_from: str = "Excludr <noreply@excludr.nl>"
+    email_dev_outbox: Optional[str] = None
 
     # CORS: browser origins allowed to call the API
     cors_origins: list[str] = ["http://localhost:5173"]
@@ -54,7 +66,7 @@ class Settings(BaseSettings):
     stripe_webhook_secret: Optional[str] = None
     # Needs Stripe Tax set up in the Stripe dashboard first
     stripe_automatic_tax: bool = False
-    # Where Stripe sends the browser back to after payment
+    # Public URL of the app, for links in emails and Stripe's return after payment
     public_app_url: str = "http://localhost:5173"
 
     # Unpaywall settings for full-text retrieval

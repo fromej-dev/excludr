@@ -2,11 +2,16 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import Depends
-from app.core.security import hash_password
-from sqlmodel import select, Session
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import Session, func, select
 
-from .models import User, UserCreate
+from .models import User
 from ...core.database import SessionDep
+
+
+def normalize_email(email: str) -> str:
+    """The form new addresses are stored in and codes are requested for."""
+    return email.strip().lower()
 
 
 class UserService:
@@ -40,32 +45,44 @@ class UserService:
         """
         return self.session.exec(select(User).where(User.id == user_id)).first()
 
-    def get_user_by_email(self, email: str):
+    def get_user_by_email(self, email: str, ignore_case: bool = False):
         """Get user by their email address.
 
         Args:
             email (str): Email address of the user to retrieve
+            ignore_case (bool): Fall back to a match that differs only in case
+                (accounts from before addresses were lower-cased)
 
         Returns:
             User: User object if found, None otherwise
         """
-        return self.session.exec(select(User).where(User.email == email)).first()
-
-    def create_user(self, data: UserCreate):
-        """Create a new user.
-
-        Args:
-            data (UserCreate): User creation data including password
-
-        Returns:
-            User: Created user object
-        """
-        user = User(**data.model_dump())
-        user.hashed_password = self.hash_password(data.password)
-        self.session.add(user)
-        self.session.commit()
-        self.session.refresh(user)
+        user = self.session.exec(select(User).where(User.email == email)).first()
+        if user is None and ignore_case:
+            user = self.session.exec(
+                select(User)
+                .where(func.lower(User.email) == normalize_email(email))
+                .order_by(User.id)
+            ).first()
         return user
+
+    def get_or_create_user(self, email: str, name: str) -> User:
+        """The account for a confirmed address, created if there is none yet."""
+        user = self.get_user_by_email(email, ignore_case=True)
+        if user is None:
+            user = User(email=normalize_email(email), name=name, is_verified=True)
+            self.session.add(user)
+            try:
+                self.session.commit()
+            except IntegrityError:  # a simultaneous sign-up got there first
+                self.session.rollback()
+                return self.get_user_by_email(normalize_email(email))
+            self.session.refresh(user)
+        return user
+
+    def mark_verified(self, user: User) -> User:
+        """Record that ``user`` proved to own their email address."""
+        user.is_verified = True
+        return self._save(user)
 
     def update_name(self, user: User, name: str) -> User:
         """Rename ``user``."""
@@ -73,13 +90,10 @@ class UserService:
         return self._save(user)
 
     def update_email(self, user: User, email: str) -> User:
-        """Change the email ``user`` signs in with (callers check it is free)."""
-        user.email = email.strip()
-        return self._save(user)
-
-    def update_password(self, user: User, password: str) -> User:
-        """Replace ``user``'s password."""
-        user.hashed_password = self.hash_password(password)
+        """Change the email ``user`` signs in with (callers check it is free and
+        that the user has confirmed it)."""
+        user.email = normalize_email(email)
+        user.is_verified = True
         return self._save(user)
 
     def _save(self, user: User) -> User:
@@ -88,18 +102,6 @@ class UserService:
         self.session.commit()
         self.session.refresh(user)
         return user
-
-    @staticmethod
-    def hash_password(password: str):
-        """Hash a password string.
-
-        Args:
-            password (str): Plain text password to hash
-
-        Returns:
-            str: Hashed password
-        """
-        return hash_password(password)
 
 
 def get_user_service(session: SessionDep):

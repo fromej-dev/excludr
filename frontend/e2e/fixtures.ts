@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import { requestCode, signUp } from './mail'
 import { test as base, expect, type Page, type APIRequestContext } from '@playwright/test'
 
 const API_BASE = '/api/v1'
@@ -15,7 +16,6 @@ function uid(): string {
 export interface TestUser {
   email: string
   name: string
-  password: string
   token: string
 }
 
@@ -47,34 +47,12 @@ export interface TestCriterion {
 export class ApiHelper {
   constructor(private request: APIRequestContext) {}
 
-  async register(overrides?: Partial<{ email: string; name: string; password: string }>): Promise<TestUser> {
+  async register(overrides?: Partial<{ email: string; name: string }>): Promise<TestUser> {
     const id = uid()
     const email = overrides?.email ?? `e2e_${id}@test.com`
     const name = overrides?.name ?? `E2E User ${id}`
-    const password = overrides?.password ?? 'TestPass123!'
 
-    const res = await this.request.post(`${API_BASE}/auth/register`, {
-      data: { email, name, password },
-    })
-    expect(res.status()).toBe(201)
-
-    // Login to get token
-    const loginRes = await this.request.post(`${API_BASE}/auth/token`, {
-      form: { username: email, password },
-    })
-    expect(loginRes.status()).toBe(200)
-    const { access_token } = await loginRes.json()
-
-    return { email, name, password, token: access_token }
-  }
-
-  async login(email: string, password: string): Promise<string> {
-    const res = await this.request.post(`${API_BASE}/auth/token`, {
-      form: { username: email, password },
-    })
-    expect(res.status()).toBe(200)
-    const data = await res.json()
-    return data.access_token
+    return { email, name, token: await signUp(this.request, email, name) }
   }
 
   /** Give an account admin rights through the backend CLI (same database as the test server). */
@@ -187,12 +165,18 @@ export class ApiHelper {
 export class PageHelper {
   constructor(private page: Page) {}
 
+  /** Fill in the emailed code; `send` triggers the email. */
+  async enterCode(email: string, send: () => Promise<void>) {
+    const code = await requestCode(email, send)
+    await this.page.locator('#code').fill(code)
+    await this.page.getByTestId('code-form').locator('button[type="submit"]').click()
+  }
+
   /** Login via the UI login form. */
-  async loginViaUI(email: string, password: string) {
+  async loginViaUI(email: string) {
     await this.page.goto('/login')
     await this.page.locator('#email').fill(email)
-    await this.page.locator('#password').fill(password)
-    await this.page.locator('button[type="submit"]').click()
+    await this.enterCode(email, () => this.page.locator('button[type="submit"]').click())
     // Wait for redirect to dashboard
     await this.page.waitForURL('/dashboard', { timeout: 10_000 })
   }

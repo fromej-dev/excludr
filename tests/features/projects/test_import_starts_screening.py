@@ -180,7 +180,7 @@ def test_migration_moves_imported_articles_to_screening(tmp_path):
     engine = create_engine(url)
     SQLModel.metadata.create_all(engine)
     with Session(engine) as s:
-        user = User(email="m@example.com", name="m", hashed_password="x")
+        user = User(email="m@example.com", name="m")
         s.add(user)
         s.flush()
         project = Project(name="p", description="d", owner_id=user.id)

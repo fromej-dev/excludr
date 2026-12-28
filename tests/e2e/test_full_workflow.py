@@ -23,6 +23,7 @@ def test_complete_researcher_workflow(
     client: TestClient,
     session: Session,
     faker: Faker,
+    sign_in,
     an_article,
 ):
     """
@@ -39,34 +40,10 @@ def test_complete_researcher_workflow(
     """
     # Step 1: Register a new user
     user_email = faker.email()
-    user_password = "TestPassword123!"
     user_name = faker.name()
 
-    register_response = client.post(
-        f"{API}/auth/register",
-        json={
-            "email": user_email,
-            "name": user_name,
-            "password": user_password,
-        },
-    )
-    assert register_response.status_code == 201
-    user_data = register_response.json()
-    assert user_data["email"] == user_email
-    assert user_data["name"] == user_name
-
-    # Step 2: Login to get access token
-    login_response = client.post(
-        f"{API}/auth/token",
-        data={
-            "username": user_email,
-            "password": user_password,
-        },
-    )
-    assert login_response.status_code == 200
-    token_data = login_response.json()
-    access_token = token_data["access_token"]
-    assert access_token is not None
+    # Step 2: Signing up emails a code; entering it creates the account and signs in
+    access_token = sign_in(user_email, name=user_name)["access_token"]
 
     # Set authorization header for subsequent requests
     headers = {"Authorization": f"Bearer {access_token}"}
@@ -256,6 +233,7 @@ def test_multi_user_isolation(
     client: TestClient,
     session: Session,
     faker: Faker,
+    sign_in,
     an_article,
     a_criterion,
 ):
@@ -270,42 +248,12 @@ def test_multi_user_isolation(
     """
     # Register and authenticate User A
     user_a_email = faker.email()
-    user_a_password = "PasswordA123!"
-
-    client.post(
-        f"{API}/auth/register",
-        json={
-            "email": user_a_email,
-            "name": "User A",
-            "password": user_a_password,
-        },
-    )
-
-    token_a_response = client.post(
-        f"{API}/auth/token",
-        data={"username": user_a_email, "password": user_a_password},
-    )
-    token_a = token_a_response.json()["access_token"]
+    token_a = sign_in(user_a_email, name="User A")["access_token"]
     headers_a = {"Authorization": f"Bearer {token_a}"}
 
     # Register and authenticate User B
     user_b_email = faker.email()
-    user_b_password = "PasswordB123!"
-
-    client.post(
-        f"{API}/auth/register",
-        json={
-            "email": user_b_email,
-            "name": "User B",
-            "password": user_b_password,
-        },
-    )
-
-    token_b_response = client.post(
-        f"{API}/auth/token",
-        data={"username": user_b_email, "password": user_b_password},
-    )
-    token_b = token_b_response.json()["access_token"]
+    token_b = sign_in(user_b_email, name="User B")["access_token"]
     headers_b = {"Authorization": f"Bearer {token_b}"}
 
     # User A creates a project
@@ -449,6 +397,7 @@ def test_project_teardown(
     client: TestClient,
     session: Session,
     faker: Faker,
+    sign_in,
     an_article,
 ):
     """
@@ -461,22 +410,7 @@ def test_project_teardown(
     """
     # Register and authenticate a user
     user_email = faker.email()
-    user_password = "Password123!"
-
-    client.post(
-        f"{API}/auth/register",
-        json={
-            "email": user_email,
-            "name": faker.name(),
-            "password": user_password,
-        },
-    )
-
-    token_response = client.post(
-        f"{API}/auth/token",
-        data={"username": user_email, "password": user_password},
-    )
-    token = token_response.json()["access_token"]
+    token = sign_in(user_email, name=faker.name())["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
     # Create a project
@@ -545,6 +479,7 @@ def test_screening_with_criteria_changes(
     client: TestClient,
     session: Session,
     faker: Faker,
+    sign_in,
     an_article,
 ):
     """
@@ -559,22 +494,7 @@ def test_screening_with_criteria_changes(
     """
     # Register and authenticate a user
     user_email = faker.email()
-    user_password = "Password123!"
-
-    client.post(
-        f"{API}/auth/register",
-        json={
-            "email": user_email,
-            "name": faker.name(),
-            "password": user_password,
-        },
-    )
-
-    token_response = client.post(
-        f"{API}/auth/token",
-        data={"username": user_email, "password": user_password},
-    )
-    token = token_response.json()["access_token"]
+    token = sign_in(user_email, name=faker.name())["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
     # Create a project

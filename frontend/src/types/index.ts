@@ -1,13 +1,13 @@
 // Auth types
-export interface LoginCredentials {
-  username: string // email
-  password: string
-}
-
 export interface RegisterData {
   email: string
   name: string
-  password: string
+}
+
+/** A code was emailed (the same response whether or not the address has an account). */
+export interface CodeSent {
+  challenge_id: string
+  expires_in: number // seconds
 }
 
 export interface TokenResponse {
