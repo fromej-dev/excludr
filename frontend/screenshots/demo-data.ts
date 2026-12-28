@@ -8,8 +8,8 @@
 export type Vote = 'include' | 'exclude' | 'uncertain'
 export type Code = 'I1' | 'I2' | 'I3' | 'I4' | 'E1' | 'E2'
 
-export const owner = { name: 'Sofia Martens', email: 'sofia.martens@demo.excludr.test', password: 'DemoPass123!' }
-export const reviewer = { name: 'Daniel Okafor', email: 'daniel.okafor@demo.excludr.test', password: 'DemoPass123!' }
+export const owner = { name: 'Sofia Martens', email: 'sofia.martens@demo.excludr.test' }
+export const reviewer = { name: 'Daniel Okafor', email: 'daniel.okafor@demo.excludr.test' }
 
 export const project = {
   name: 'Exercise for chronic pain 65+',

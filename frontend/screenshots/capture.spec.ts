@@ -1,3 +1,4 @@
+import { signUp } from '../e2e/mail'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { test, expect, type APIRequestContext, type Browser, type Locator, type Page } from '@playwright/test'
@@ -65,14 +66,6 @@ class Seeder {
   }
 }
 
-async function registerAndLogin(request: APIRequestContext, user: typeof owner): Promise<string> {
-  const reg = await request.post(`${API}/auth/register`, { data: user })
-  expect(reg.status()).toBe(201)
-  const res = await request.post(`${API}/auth/token`, { form: { username: user.email, password: user.password } })
-  expect(res.ok()).toBeTruthy()
-  return (await res.json()).access_token
-}
-
 function toRis(list: DemoArticle[]): string {
   return list
     .map((a) =>
@@ -132,8 +125,8 @@ async function renderPdf(browser: Browser, a: DemoArticle): Promise<Buffer> {
 }
 
 async function seed(request: APIRequestContext, browser: Browser) {
-  const ownerApi = new Seeder(request, await registerAndLogin(request, owner))
-  const reviewerApi = new Seeder(request, await registerAndLogin(request, reviewer))
+  const ownerApi = new Seeder(request, await signUp(request, owner.email, owner.name))
+  const reviewerApi = new Seeder(request, await signUp(request, reviewer.email, reviewer.name))
 
   const { id: pid } = await ownerApi.post<{ id: number }>('/projects', project)
   await ownerApi.patch(`/projects/${pid}`, { required_reviewers: 2 })

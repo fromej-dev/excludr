@@ -6,7 +6,7 @@ A complete Vue 3 frontend for systematic review management, built with TypeScrip
 ## Authentication
 
 ### Login
-- Email/password authentication
+- Sign-in with a code sent by email
 - JWT token management
 - Error handling with user feedback
 - Auto-redirect after successful login
@@ -16,8 +16,7 @@ A complete Vue 3 frontend for systematic review management, built with TypeScrip
 **File:** `src/views/LoginView.vue`
 
 ### Registration
-- Name, email, and password fields
-- Password confirmation validation
+- Name and email, then the emailed code
 - Auto-login after successful registration
 - Link back to login page
 

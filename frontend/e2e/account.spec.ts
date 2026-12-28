@@ -21,33 +21,6 @@ test.describe('Account page', () => {
     await expect(page.getByTestId('account-link')).toContainText('Renamed Researcher')
   })
 
-  test('changes the password, then signs in with it', async ({ page, pageHelper, testUser }) => {
-    await pageHelper.loginDirect(testUser.token)
-    await page.goto('/account')
-
-    await page.locator('#account-current-password').fill(testUser.password)
-    await page.locator('#account-new-password').fill('BrandNewPass1!')
-    await page.locator('#account-confirm-password').fill('BrandNewPass1!')
-    await page.getByTestId('save-password').click()
-    await expect(page.locator('#account-current-password')).toHaveValue('')
-
-    await page.getByTestId('logout').click()
-    await pageHelper.loginViaUI(testUser.email, 'BrandNewPass1!')
-  })
-
-  test('rejects a wrong current password', async ({ page, pageHelper, testUser }) => {
-    await pageHelper.loginDirect(testUser.token)
-    await page.goto('/account')
-
-    await page.locator('#account-current-password').fill('not-my-password')
-    await page.locator('#account-new-password').fill('BrandNewPass1!')
-    await page.locator('#account-confirm-password').fill('BrandNewPass1!')
-    await page.getByTestId('save-password').click()
-    await expect(page.getByTestId('account-password').getByRole('alert')).toHaveText(
-      'Current password is incorrect'
-    )
-  })
-
   test('changes the email and stays signed in', async ({ page, pageHelper, testUser }) => {
     await pageHelper.loginDirect(testUser.token)
     await page.goto('/account')
@@ -55,11 +28,13 @@ test.describe('Account page', () => {
     const newEmail = `changed_${Math.random().toString(36).slice(2, 10)}@test.com`
     await page.getByTestId('change-email').click()
     await page.locator('#account-new-email').fill(newEmail)
-    await page.locator('#account-email-password').fill(testUser.password)
-    await page.getByTestId('save-email').click()
+    await pageHelper.enterCode(newEmail, () => page.getByTestId('save-email').click())
     await expect(page.getByTestId('account-email')).toHaveText(newEmail)
 
     await page.reload()
     await expect(page.getByTestId('account-email')).toHaveText(newEmail)
+
+    await page.getByTestId('logout').click()
+    await pageHelper.loginViaUI(newEmail)
   })
 })

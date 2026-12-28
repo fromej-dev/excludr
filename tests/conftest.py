@@ -1,3 +1,4 @@
+import re
 from typing import Callable
 
 import pytest
@@ -10,7 +11,6 @@ from app.core.database import get_session
 from app.features.auth.services import create_access_token
 from app.features.projects.models import Project
 from app.features.users.models import User
-from app.features.users.services import UserService
 from app.main import app
 
 
@@ -22,6 +22,56 @@ def reset_login_rate_limiter():
     login_rate_limiter.reset()
     yield
     login_rate_limiter.reset()
+
+
+class Mailbox:
+    """Emails the app would have sent."""
+
+    def __init__(self):
+        self.messages = []
+
+    def to(self, email: str) -> list:
+        return [m for m in self.messages if m.to == email]
+
+    def code_for(self, email: str) -> str:
+        """The code in the last email to ``email``."""
+        return re.search(r"\b\d{6}\b", self.to(email)[-1].text).group()
+
+
+@pytest.fixture(autouse=True)
+def mailbox(monkeypatch) -> Mailbox:
+    """Catch all outgoing email; nothing reaches Resend."""
+    from app.core.config import get_settings
+
+    box = Mailbox()
+    monkeypatch.setattr(get_settings(), "resend_api_key", "re_test")
+    monkeypatch.setattr(get_settings(), "email_dev_outbox", None)
+    for module in ("app.features.auth.routers", "app.features.users.routers"):
+        monkeypatch.setattr(f"{module}.send_email", box.messages.append)
+    return box
+
+
+@pytest.fixture(name="sign_in")
+def sign_in_fixture(client, mailbox) -> Callable[..., dict]:
+    """Sign in with an emailed code (signs up when given a name); returns the tokens."""
+
+    def _sign_in(email: str, name: str | None = None) -> dict:
+        path, body = "code", {"email": email}
+        if name is not None:
+            path, body["name"] = "register", name
+        sent = client.post(f"/api/v1/auth/{path}", json=body)
+        assert sent.status_code == 202, sent.text
+        res = client.post(
+            "/api/v1/auth/token",
+            json={
+                "challenge_id": sent.json()["challenge_id"],
+                "code": mailbox.code_for(email),
+            },
+        )
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    return _sign_in
 
 
 @pytest.fixture(autouse=True)
@@ -102,13 +152,8 @@ def client_fixture(session: Session):
         app.dependency_overrides.clear()
 
 
-@pytest.fixture(name="hashed_password", scope="session")
-def hashed_password_fixture():
-    return UserService.hash_password("test_password")
-
-
 @pytest.fixture(name="a_user")
-def a_user_fixture(session: Session, faker, hashed_password) -> Callable[[], User]:
+def a_user_fixture(session: Session, faker) -> Callable[[], User]:
     """Factory that creates and persists a new user."""
     import uuid
 
@@ -117,8 +162,7 @@ def a_user_fixture(session: Session, faker, hashed_password) -> Callable[[], Use
         unique_id = str(uuid.uuid4())[:8]
         user = User(
             name=faker.name(),
-            email=f"{unique_id}_{faker.email()}",
-            hashed_password=hashed_password,
+            email=f"{unique_id}_{faker.email()}".lower(),
         )
         session.add(user)
         session.commit()

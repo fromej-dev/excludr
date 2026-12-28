@@ -9,7 +9,6 @@ dependencies = [
     "fastapi[standard]>=0.150.0",
     "fastapi-fsp>=0.6.0",
     "httpx>=0.28.1",
-    "bcrypt>=5.0.0",
     "prefect>=3.9.0",
     "psycopg[binary]>=3.3.6",
     "pydantic-settings>=2.16.1",

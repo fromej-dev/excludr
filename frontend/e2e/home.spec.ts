@@ -33,7 +33,7 @@ test.describe('Home page', () => {
   })
 
   test('offers the app to signed-in users', async ({ page, pageHelper, testUser }) => {
-    await pageHelper.loginViaUI(testUser.email, testUser.password)
+    await pageHelper.loginViaUI(testUser.email)
     await page.goto('/')
     await page.getByTestId('home-open-app').click()
     await expect(page).toHaveURL('/dashboard')

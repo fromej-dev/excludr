@@ -2,7 +2,7 @@ import { test, expect } from './fixtures'
 
 test.describe('Admin area', () => {
   test('is hidden from regular users', async ({ page, pageHelper, testUser }) => {
-    await pageHelper.loginViaUI(testUser.email, testUser.password)
+    await pageHelper.loginViaUI(testUser.email)
     await expect(page.getByTestId('admin-link')).toHaveCount(0)
     await page.goto('/admin')
     await expect(page).toHaveURL('/dashboard')
@@ -14,7 +14,7 @@ test.describe('Admin area', () => {
     const owner = await api.register()
     const project = await api.createProject(owner.token)
 
-    await pageHelper.loginViaUI(admin.email, admin.password)
+    await pageHelper.loginViaUI(admin.email)
     await page.getByTestId('admin-link').click()
     await expect(page.getByTestId('admin-overview')).toBeVisible()
 
@@ -54,7 +54,7 @@ test.describe('Admin area', () => {
     const admin = await api.register()
     api.makeAdmin(admin.email)
 
-    await pageHelper.loginViaUI(admin.email, admin.password)
+    await pageHelper.loginViaUI(admin.email)
     await page.goto('/admin')
     await page.getByRole('navigation', { name: 'Admin sections' }).getByRole('link', { name: 'AI usage' }).click()
     await expect(page.getByTestId('ai-usage-totals')).toContainText('Estimated cost')

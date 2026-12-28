@@ -490,3 +490,13 @@ def test_make_admin_command(a_user, session, monkeypatch, capsys):
     assert "now an admin" in capsys.readouterr().out
     assert cli.main(["make-admin", "nobody@example.com"]) == 1
     assert "No account" in capsys.readouterr().err
+
+
+def test_change_email_command(a_user, session, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "Session", lambda _engine: nullcontext(session))
+    user, other = a_user(), a_user()
+    assert cli.main(["change-email", user.email, "Right@Example.com"]) == 0
+    session.refresh(user)
+    assert user.email == "right@example.com"
+    assert cli.main(["change-email", user.email, other.email]) == 1
+    assert "already has an account" in capsys.readouterr().err

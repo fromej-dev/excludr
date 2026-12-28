@@ -210,3 +210,5 @@ __marimo__/
 *.db
 # Homepage screenshot run (frontend/playwright.screenshots.config.ts)
 .screenshots_pdfs/
+# Emails written by development and browser-test servers (EMAIL_DEV_OUTBOX)
+*outbox.jsonl

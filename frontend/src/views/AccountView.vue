@@ -4,7 +4,8 @@ import { useAuthStore } from '@/stores/auth'
 import { useWebSocketStore } from '@/stores/websocket'
 import { useApi } from '@/composables/useApi'
 import { getErrorMessage } from '@/utils/errors'
-import type { AccountBilling, AccountProject, BillingUsage } from '@/types'
+import type { AccountBilling, AccountProject, BillingUsage, CodeSent } from '@/types'
+import CodeForm from '@/components/auth/CodeForm.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -12,8 +13,6 @@ import Button from '@/components/ui/Button.vue'
 import Input from '@/components/ui/Input.vue'
 import Label from '@/components/ui/Label.vue'
 import Progress from '@/components/ui/Progress.vue'
-
-const MIN_PASSWORD_LENGTH = 8
 
 const authStore = useAuthStore()
 const wsStore = useWebSocketStore()
@@ -50,60 +49,35 @@ const saveName = async () => {
 
 const editingEmail = ref(false)
 const newEmail = ref('')
-const emailPassword = ref('')
 const savingEmail = ref(false)
 const emailError = ref<string | null>(null)
+const emailSent = ref<CodeSent | null>(null)
 
 const startEmailChange = () => {
-  newEmail.value = authStore.user?.email ?? ''
-  emailPassword.value = ''
+  newEmail.value = ''
   emailError.value = null
+  emailSent.value = null
   editingEmail.value = true
 }
 
-const saveEmail = async () => {
+const requestEmailChange = () => authStore.changeEmail(newEmail.value.trim())
+
+const sendEmailCode = async () => {
   savingEmail.value = true
   emailError.value = null
   try {
-    await authStore.changeEmail(newEmail.value.trim(), emailPassword.value)
-    editingEmail.value = false
-    wsStore.addNotification('Email updated. Use it the next time you sign in.', 'success')
+    emailSent.value = await requestEmailChange()
   } catch (err) {
-    emailError.value = getErrorMessage(err, 'Could not update your email')
+    emailError.value = getErrorMessage(err, 'Could not send the code')
   } finally {
     savingEmail.value = false
-    emailPassword.value = ''
   }
 }
 
-// --- Password ----------------------------------------------------------------
-
-const currentPassword = ref('')
-const newPassword = ref('')
-const confirmPassword = ref('')
-const savingPassword = ref(false)
-const passwordError = ref<string | null>(null)
-
-const savePassword = async () => {
-  passwordError.value = null
-  if (newPassword.value.length < MIN_PASSWORD_LENGTH) {
-    passwordError.value = `The new password needs at least ${MIN_PASSWORD_LENGTH} characters`
-    return
-  }
-  if (newPassword.value !== confirmPassword.value) {
-    passwordError.value = 'The new passwords do not match'
-    return
-  }
-  savingPassword.value = true
-  try {
-    await authStore.changePassword(currentPassword.value, newPassword.value)
-    currentPassword.value = newPassword.value = confirmPassword.value = ''
-    wsStore.addNotification('Password changed', 'success')
-  } catch (err) {
-    passwordError.value = getErrorMessage(err, 'Could not change your password')
-  } finally {
-    savingPassword.value = false
-  }
+const confirmEmail = async (challengeId: string, code: string) => {
+  await authStore.confirmEmail(challengeId, code)
+  editingEmail.value = false
+  wsStore.addNotification('Email updated. Use it the next time you sign in.', 'success')
 }
 
 // --- AI usage ----------------------------------------------------------------
@@ -179,74 +153,34 @@ const projectUsage = (p: AccountProject) =>
             </Button>
           </div>
 
-          <form v-if="editingEmail" class="space-y-3 pt-2" @submit.prevent="saveEmail">
+          <CodeForm
+            v-if="editingEmail && emailSent"
+            class="max-w-md pt-2"
+            :email="newEmail.trim()"
+            :sent="emailSent"
+            submit-label="Confirm new email"
+            busy-label="Confirming..."
+            :submit="confirmEmail"
+            :resend="requestEmailChange"
+            @back="emailSent = null"
+          />
+          <form v-else-if="editingEmail" class="space-y-3 pt-2" @submit.prevent="sendEmailCode">
             <div class="space-y-2">
               <Label for="account-new-email">New email</Label>
               <Input id="account-new-email" v-model="newEmail" type="email" autocomplete="email" required />
-            </div>
-            <div class="space-y-2">
-              <Label for="account-email-password">Current password</Label>
-              <Input
-                id="account-email-password"
-                v-model="emailPassword"
-                type="password"
-                autocomplete="current-password"
-                required
-              />
+              <p class="text-xs text-muted-foreground">
+                We email a code to the new address. Your email changes once you enter it.
+              </p>
             </div>
             <p v-if="emailError" role="alert" class="text-sm text-destructive">{{ emailError }}</p>
             <div class="flex gap-2">
               <Button type="submit" :disabled="savingEmail" data-testid="save-email">
-                {{ savingEmail ? 'Saving...' : 'Save email' }}
+                {{ savingEmail ? 'Sending code...' : 'Send code' }}
               </Button>
               <Button type="button" variant="ghost" @click="editingEmail = false">Cancel</Button>
             </div>
           </form>
         </div>
-      </Card>
-
-      <!-- Password -->
-      <Card class="p-6" data-testid="account-password">
-        <form class="space-y-4" @submit.prevent="savePassword">
-          <h2 class="font-semibold">Password</h2>
-          <div class="space-y-2">
-            <Label for="account-current-password">Current password</Label>
-            <Input
-              id="account-current-password"
-              v-model="currentPassword"
-              type="password"
-              autocomplete="current-password"
-              required
-            />
-          </div>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div class="space-y-2">
-              <Label for="account-new-password">New password</Label>
-              <Input
-                id="account-new-password"
-                v-model="newPassword"
-                type="password"
-                autocomplete="new-password"
-                required
-              />
-            </div>
-            <div class="space-y-2">
-              <Label for="account-confirm-password">Confirm new password</Label>
-              <Input
-                id="account-confirm-password"
-                v-model="confirmPassword"
-                type="password"
-                autocomplete="new-password"
-                required
-              />
-            </div>
-          </div>
-          <p class="text-xs text-muted-foreground">At least {{ MIN_PASSWORD_LENGTH }} characters.</p>
-          <p v-if="passwordError" role="alert" class="text-sm text-destructive">{{ passwordError }}</p>
-          <Button type="submit" :disabled="savingPassword" data-testid="save-password">
-            {{ savingPassword ? 'Saving...' : 'Change password' }}
-          </Button>
-        </form>
       </Card>
 
       <!-- AI usage -->

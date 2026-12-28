@@ -217,7 +217,7 @@ def test_statistical_rule_migration_round_trip(tmp_path):
     engine = create_engine(url)
     SQLModel.metadata.create_all(engine)
     with Session(engine) as s:
-        user = User(email="m@example.com", name="m", hashed_password="x")
+        user = User(email="m@example.com", name="m")
         s.add(user)
         s.flush()
         s.add(Project(name="proj", description="d", owner_id=user.id))
@@ -263,7 +263,7 @@ def test_migration_adds_prioritized_screening_schema(tmp_path):
     engine = create_engine(url)
     SQLModel.metadata.create_all(engine)
     with Session(engine) as s:
-        user = User(email="m@example.com", name="m", hashed_password="x")
+        user = User(email="m@example.com", name="m")
         s.add(user)
         s.flush()
         project = Project(name="proj", description="d", owner_id=user.id)

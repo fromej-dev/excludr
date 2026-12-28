@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.core.api import router
 from app.core.config import Settings, get_settings
+from app.core.email import email_configured
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -25,9 +26,18 @@ def warn_if_weak_secret(config: Settings) -> None:
         )
 
 
+def warn_if_email_unusable(config: Settings) -> None:
+    """Log when nobody can sign in, or when codes go to a file instead of email."""
+    if config.email_dev_outbox:
+        logger.warning("EMAIL_DEV_OUTBOX is set: emails are written to a file")
+    elif not email_configured():
+        logger.error("RESEND_API_KEY is not set: nobody can sign in")
+
+
 def lifespan(app: FastAPI):
     logger.info("Starting the application")
     warn_if_weak_secret(settings)
+    warn_if_email_unusable(settings)
     # Auto-create tables for SQLite (used in E2E/development).
     # Production uses Alembic migrations with PostgreSQL.
     if settings.database_url.startswith("sqlite"):

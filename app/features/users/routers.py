@@ -1,43 +1,29 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi_fsp import FSPManager
 from fastapi_fsp.models import PaginatedResponse
 
-from app.core.config import get_settings
 from app.core.database import SessionDep
-from app.core.rate_limit import login_rate_limiter
-from .schemas import EmailChange, PasswordChange, ProfileUpdate
-from .services import UserService, UserServiceDep
+from app.core.email import send_email
+from .schemas import ProfileUpdate
+from .services import UserService, UserServiceDep, normalize_email
 from .models import User, UserPublic
-from ..auth.schemas import Token
+from ..auth import emails
+from ..auth.codes import EmailCodeServiceDep
+from ..auth.models import CodePurpose
+from ..auth.schemas import CodeRequest, CodeSent, CodeSubmit, Token
 from ..auth.services import (
+    INVALID_CODE,
     get_current_user,
     get_current_admin_user,
+    issue_code,
     issue_tokens,
-    verify_password,
 )
 
 router = APIRouter(tags=["Users"], prefix="/users")
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
-
-
-def _check_current_password(user: User, password: str) -> None:
-    """Re-authenticate a sensitive account change, throttled like login."""
-    settings = get_settings()
-    key = f"account|{user.id}"
-    window = settings.login_rate_limit_window_seconds
-    if login_rate_limiter.is_limited(key, settings.login_rate_limit_attempts, window):
-        raise HTTPException(
-            status_code=429,
-            detail="Too many attempts. Please try again later.",
-            headers={"Retry-After": str(login_rate_limiter.retry_after(key, window))},
-        )
-    if not verify_password(password, user):
-        login_rate_limiter.record(key, window)
-        raise HTTPException(status_code=400, detail="Current password is incorrect")
-    login_rate_limiter.clear(key)
 
 
 @router.get("", response_model=PaginatedResponse[UserPublic])
@@ -63,27 +49,57 @@ def update_users_me(data: ProfileUpdate, current_user: CurrentUser, us: UserServ
     return us.update_name(current_user, data.name)
 
 
-@router.put("/me/email", response_model=Token)
-def change_my_email(data: EmailChange, current_user: CurrentUser, us: UserServiceDep):
-    """Change the sign-in email. Tokens name the email, so a new pair is returned
-    and tokens issued for the old address stop working."""
-    _check_current_password(current_user, data.current_password)
-    email = data.email.strip()
-    if email != current_user.email:
-        if us.get_user_by_email(email):
-            raise HTTPException(status_code=409, detail="Email already registered")
-        us.update_email(current_user, email)
-    return issue_tokens(current_user)
-
-
-@router.put("/me/password", status_code=204)
-def change_my_password(
-    data: PasswordChange, current_user: CurrentUser, us: UserServiceDep
+@router.post("/me/email", response_model=CodeSent, status_code=202)
+def request_email_change(
+    data: CodeRequest,
+    request: Request,
+    background: BackgroundTasks,
+    current_user: CurrentUser,
+    us: UserServiceDep,
+    codes: EmailCodeServiceDep,
 ):
-    """Change the signed-in user's password."""
-    _check_current_password(current_user, data.current_password)
-    us.update_password(current_user, data.new_password)
-    return Response(status_code=204)
+    """Email a code to the new address; nothing changes until it is confirmed."""
+    email = normalize_email(data.email)
+    if email == normalize_email(current_user.email):
+        raise HTTPException(status_code=400, detail="This is already your email")
+    # Not reported to the caller: the owner of the address reads it in the email
+    free = us.get_user_by_email(email, ignore_case=True) is None
+    sent, code = issue_code(
+        request,
+        codes,
+        email,
+        CodePurpose.change_email,
+        user=current_user,
+        usable=free,
+    )
+    message = (
+        emails.change_email_code(email, code) if free else emails.address_taken(email)
+    )
+    background.add_task(send_email, message)
+    return sent
+
+
+@router.post("/me/email/confirm", response_model=Token)
+def confirm_email_change(
+    data: CodeSubmit,
+    background: BackgroundTasks,
+    current_user: CurrentUser,
+    us: UserServiceDep,
+    codes: EmailCodeServiceDep,
+):
+    """Switch to the new address. Tokens name the email, so a new pair is returned
+    and tokens issued for the old address stop working."""
+    row = codes.redeem(
+        data.challenge_id, data.code, CodePurpose.change_email, user=current_user
+    )
+    if row is None:
+        raise HTTPException(status_code=400, detail=INVALID_CODE)
+    if us.get_user_by_email(row.email, ignore_case=True):
+        raise HTTPException(status_code=409, detail="Email already registered")
+    old_email = current_user.email
+    us.update_email(current_user, row.email)
+    background.add_task(send_email, emails.email_changed(old_email, row.email))
+    return issue_tokens(current_user)
 
 
 @router.get("/{user_id}", response_model=UserPublic)

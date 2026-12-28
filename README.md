@@ -59,6 +59,10 @@ uv sync
 # Run migrations
 uv run alembic upgrade head
 
+# Sign-in codes go to this file instead of being emailed (put it in .env);
+# follow it with: tail -f outbox.jsonl
+export EMAIL_DEV_OUTBOX=outbox.jsonl
+
 # Start the dev server
 uv run uvicorn app.main:app --reload
 ```
@@ -74,6 +78,29 @@ uv run pytest
 ```bash
 ruff check --fix .
 ruff format .
+```
+
+## Signing in (email codes)
+
+There are no passwords: people sign in, sign up and change their address with a 6-digit code
+sent by email through [Resend](https://resend.com). **Without a working email setup nobody can
+sign in**, so set this up before deploying:
+
+| Variable | Purpose |
+|---|---|
+| `RESEND_API_KEY` | Resend API key; "sending access" is enough |
+| `EMAIL_FROM` | Sender, default `Excludr <noreply@excludr.nl>`; its domain must be verified in Resend |
+| `PUBLIC_APP_URL` | Public URL of the app, for the sign-up link in emails |
+| `EMAIL_DEV_OUTBOX` | Development only: write emails to this file instead of sending them |
+
+A code expires after 10 minutes, works once and allows 5 attempts, and only in the browser that
+asked for it. An address gets at most 5 codes an hour and 20 a day. The sign-in page never says
+whether an address has an account. Sessions last 30 days after the last use.
+
+If someone's address has a typo or no longer works, correct it from the command line:
+
+```bash
+python -m app.cli change-email old@example.com new@example.com
 ```
 
 ## Billing (review passes)
