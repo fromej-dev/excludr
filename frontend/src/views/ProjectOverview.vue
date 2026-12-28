@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useProjectsStore } from '@/stores/projects'
 import { useRoute, useRouter } from 'vue-router'
@@ -14,6 +14,7 @@ import ImportCard from '@/components/projects/ImportCard.vue'
 import FullTextBatchCard from '@/components/articles/FullTextBatchCard.vue'
 import ReviewSettingsCard from '@/components/projects/ReviewSettingsCard.vue'
 import PlanCard from '@/components/billing/PlanCard.vue'
+import { useBillingStore } from '@/stores/billing'
 import { useMembersStore } from '@/stores/members'
 import { useProjectStatsStore } from '@/stores/projectStats'
 import { useProjectNavStore } from '@/stores/projectNav'
@@ -127,6 +128,18 @@ const scrollToSection = async (id: string) => {
   el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   el?.focus({ preventScroll: true })
 }
+
+// "Review pass" links open this page at #plan. The router scrolls there at once, but the sections
+// above the plan card load later and push it down, so go to it again when everything is in place.
+const billingStore = useBillingStore()
+const planReady = computed(() => nextStep.value !== null && billingStore.status !== null)
+watch(
+  planReady,
+  (ready) => {
+    if (ready && route.hash === '#plan') void scrollToSection('plan')
+  },
+  { immediate: true }
+)
 
 // Refresh the project (article count), stats and sidebar counts after an import
 const onImported = async () => {

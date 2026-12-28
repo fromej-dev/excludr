@@ -90,13 +90,10 @@ const badge = computed(() => {
   return { text: 'Free', variant: 'secondary' as const }
 })
 
-const optionText = (o: PassOption) => {
-  const price = formatPrice(o.amount_cents, status.value?.currency)
-  const size = `${o.fulltext_limit.toLocaleString('en')} full texts`
-  if (o.kind === 'upgrade') return `Upgrade to ${size} · ${price}`
-  if (o.kind === 'renewal') return `Renew, ${size} · ${price}`
-  return `${size} · ${price}`
-}
+const optionPrice = (o: PassOption) => formatPrice(o.amount_cents, status.value?.currency)
+
+const optionAction = (o: PassOption) =>
+  o.kind === 'upgrade' ? 'Upgrade' : o.kind === 'renewal' ? 'Renew' : 'Buy'
 
 // Shown only when configured, so no placeholder address ships
 const contactEmail = import.meta.env.VITE_CONTACT_EMAIL
@@ -118,7 +115,7 @@ const buy = async (tier: string) => {
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <div class="flex items-center gap-2">
-          <h3 class="font-semibold">Plan</h3>
+          <h3 class="font-semibold">Review pass</h3>
           <Badge v-if="badge" :variant="badge.variant" data-testid="plan-badge">{{ badge.text }}</Badge>
         </div>
         <p class="mt-1 text-sm text-muted-foreground" data-testid="plan-label">
@@ -147,46 +144,59 @@ const buy = async (tier: string) => {
       viewable and exportable. Renew to keep screening.
     </p>
 
-    <div v-if="status.options.length" class="space-y-2">
-      <p class="text-sm font-medium">
-        {{ status.active ? 'Need more?' : status.read_only ? 'Renew this review' : 'Get a review pass' }}
-        <span class="font-normal text-muted-foreground">
+    <div v-if="status.options.length" class="space-y-3 border-t pt-4">
+      <div>
+        <p class="text-sm font-medium">
+          {{
+            status.active
+              ? 'Need more? Upgrade this pass'
+              : status.read_only
+                ? 'Renew this review'
+                : 'Screen more articles with AI'
+          }}
+        </p>
+        <p class="text-sm text-muted-foreground">
           {{
             status.active
               ? 'Pay only the difference; the pass keeps its end date.'
-              : 'One-off payment, 12 months, includes dual screening.'
+              : 'One-off payment for this project, valid for 12 months. No subscription. Includes dual screening.'
           }}
-        </span>
-      </p>
-      <template v-if="!status.online_payment">
-        <ul class="text-sm text-muted-foreground" data-testid="pass-prices">
-          <li v-for="option in status.options" :key="option.tier">{{ optionText(option) }}</li>
-        </ul>
-        <p class="text-sm" data-testid="contact-for-pass">
-          <template v-if="contactEmail">
-            <a :href="contactHref" class="font-medium text-primary hover:underline">Contact us</a>
-            to get a pass for this review; we'll activate it for you.
-          </template>
-          <template v-else>Contact the Excludr team to get a pass for this review; we'll activate it for you.</template>
-        </p>
-      </template>
-      <div v-else-if="canBuy" class="flex flex-wrap gap-2">
-        <Button
-          v-for="option in status.options"
-          :key="option.tier"
-          size="sm"
-          :variant="option === status.options[0] ? 'default' : 'outline'"
-          :disabled="billing.checkoutTier !== null"
-          :data-testid="`buy-${option.tier}`"
-          @click="buy(option.tier)"
-        >
-          {{ billing.checkoutTier === option.tier ? 'Opening checkout...' : optionText(option) }}
-        </Button>
-        <p class="w-full text-xs text-muted-foreground">
-          Prices include VAT. You can add your organisation's VAT number at checkout.
         </p>
       </div>
-      <p v-else class="text-xs text-muted-foreground">Only the project owner can buy a pass.</p>
+      <ul class="grid gap-3 sm:grid-cols-2" data-testid="pass-prices">
+        <li
+          v-for="option in status.options"
+          :key="option.tier"
+          class="flex items-center justify-between gap-3 rounded-md border p-4"
+        >
+          <div>
+            <p class="text-xl font-bold">{{ optionPrice(option) }}</p>
+            <p class="text-sm text-muted-foreground">
+              Up to {{ option.fulltext_limit.toLocaleString('en') }} full texts
+            </p>
+          </div>
+          <Button
+            v-if="status.online_payment && canBuy"
+            :disabled="billing.checkoutTier !== null"
+            :aria-label="`${optionAction(option)}: ${option.fulltext_limit.toLocaleString('en')} full texts for ${optionPrice(option)}`"
+            :data-testid="`buy-${option.tier}`"
+            @click="buy(option.tier)"
+          >
+            {{ billing.checkoutTier === option.tier ? 'Opening checkout...' : optionAction(option) }}
+          </Button>
+        </li>
+      </ul>
+      <p v-if="!canBuy" class="text-xs text-muted-foreground">Only the project owner can buy a pass.</p>
+      <p v-else-if="status.online_payment" class="text-xs text-muted-foreground">
+        Prices include VAT. You can add your organisation's VAT number at checkout.
+      </p>
+      <p v-else class="text-sm" data-testid="contact-for-pass">
+        <template v-if="contactEmail">
+          <a :href="contactHref" class="font-medium text-primary hover:underline">Contact us</a>
+          to get a pass for this review; we'll activate it for you.
+        </template>
+        <template v-else>Contact the Excludr team to get a pass for this review; we'll activate it for you.</template>
+      </p>
     </div>
   </Card>
 </template>

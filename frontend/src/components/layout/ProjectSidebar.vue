@@ -5,11 +5,13 @@ import type { RouteLocationRaw } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useProjectsStore } from '@/stores/projects'
 import { useMembersStore } from '@/stores/members'
+import { planLocation, useBillingStore } from '@/stores/billing'
 import { useProjectNavStore } from '@/stores/projectNav'
 
 const route = useRoute()
 const projectsStore = useProjectsStore()
 const membersStore = useMembersStore()
+const billing = useBillingStore()
 const nav = useProjectNavStore()
 const { pendingTitleAbstract, pendingFullText, conflicts, criteria } = storeToRefs(nav)
 
@@ -75,7 +77,9 @@ const groups = computed<NavGroup[]>(() => {
     {
       label: 'Setup',
       items: [
-        link('project-overview', 'overview', 'Overview'),
+        link('project-overview', 'overview', 'Overview', {
+          active: name.value === 'project-overview' && route.hash !== '#plan',
+        }),
         link('project-criteria', 'criteria', 'Criteria', { count: criteria.value }),
         link('project-articles', 'articles', 'Articles', {
           active:
@@ -85,6 +89,14 @@ const groups = computed<NavGroup[]>(() => {
           count: projectsStore.currentProject?.number_of_articles ?? null,
         }),
         link('project-members', 'members', 'Members'),
+        ...(membersStore.isOwner && billing.status?.billing_enabled
+          ? [
+              link('project-overview', 'plan', 'Review pass', {
+                to: planLocation(projectId.value),
+                active: name.value === 'project-overview' && route.hash === '#plan',
+              }),
+            ]
+          : []),
       ],
     },
     { label: 'Screening', items: screening },

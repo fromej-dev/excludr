@@ -267,7 +267,10 @@ def ensure_dual_screening_allowed(session: Session, project: Project) -> None:
 
 def upgrade_options(session: Session, project: Project) -> list[dict[str, Any]]:
     """Tiers the owner can buy now, with the amount to pay for each."""
-    plan = get_plan(session, project.id)
+    return _options_for(get_plan(session, project.id))
+
+
+def _options_for(plan: Optional[ProjectPlan]) -> list[dict[str, Any]]:
     if not is_active(plan):
         return [
             {
@@ -361,6 +364,7 @@ def get_account_status(session: Session, user: User) -> dict[str, Any]:
     rows = []
     for project in projects:
         plan = project_plans.get(project.id)
+        options = _options_for(plan) if enabled else []
         rows.append(
             {
                 "id": project.id,
@@ -372,6 +376,7 @@ def get_account_status(session: Session, user: User) -> dict[str, Any]:
                 "expires_at": _aware(plan.expires_at) if plan else None,
                 "full_text_used": full_text_used.get(project.id, 0),
                 "full_text_limit": plan.fulltext_limit if plan else None,
+                "purchase": options[0]["kind"] if options else None,
             }
         )
     return {

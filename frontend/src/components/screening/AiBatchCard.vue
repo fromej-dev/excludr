@@ -53,7 +53,7 @@ const run = async () => {
   } else if (res.skipped_over_allowance > 0) {
     wsStore.addNotification(
       `AI screening started for ${res.article_count} articles. ` +
-        `${res.skipped_over_allowance} more need a larger allowance; see the plan on the Overview tab.`,
+        `${res.skipped_over_allowance} more need a larger allowance; see Review pass on the Overview page.`,
       'warning',
       10000
     )

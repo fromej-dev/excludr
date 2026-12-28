@@ -263,6 +263,27 @@ def test_account_billing_marks_expired_passes_read_only(auth_as, a_project, sess
     _give_plan(session, a_project(user), expires_in_days=-1)
     [row] = client.get("api/v1/billing/account").json()["projects"]
     assert (row["active"], row["read_only"]) == (False, True)
+    assert row["purchase"] == "renewal"
+
+
+def test_account_billing_says_what_can_be_bought(
+    auth_as, a_project, session, monkeypatch
+):
+    client, user = auth_as()
+    free, small, large = (a_project(user) for _ in range(3))
+    _give_plan(session, small, tier="pass_250", limit=250)
+    _give_plan(session, large, tier="pass_1000", limit=1000)
+
+    def purchases():
+        rows = client.get("api/v1/billing/account").json()["projects"]
+        return {row["id"]: row["purchase"] for row in rows}
+
+    assert purchases() == {free.id: "new", small.id: "upgrade", large.id: None}
+
+    monkeypatch.setattr(
+        billing, "get_settings", lambda: _settings(billing_enabled=False)
+    )
+    assert set(purchases().values()) == {None}
 
 
 def test_account_billing_needs_login(client):
