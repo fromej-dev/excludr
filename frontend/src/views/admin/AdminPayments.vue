@@ -22,6 +22,9 @@ const statusOptions = [
   { value: 'paid', label: 'Paid' },
   { value: 'partially_refunded', label: 'Partly refunded' },
   { value: 'refunded', label: 'Refunded' },
+  { value: 'needs_review', label: 'Needs review' },
+  { value: 'disputed', label: 'Disputed' },
+  { value: 'dispute_lost', label: 'Dispute lost' },
 ]
 
 const kinds: Record<string, string> = { new: 'New pass', renewal: 'Renewal', upgrade: 'Upgrade' }
@@ -52,7 +55,8 @@ onMounted(load)
     <div class="flex flex-wrap items-center justify-between gap-3">
       <Select v-model="status" :options="statusOptions" class="max-w-xs" aria-label="Payment status" />
       <p class="text-xs text-muted-foreground">
-        Refunds are made in the Stripe dashboard; they show up here automatically.
+        Refunds are made in the Stripe dashboard; they show up here automatically. "Needs review" means a
+        payment did not activate a pass: refund it, or change the project's pass by hand.
       </p>
     </div>
     <p v-if="error" role="alert" class="rounded-md bg-destructive/15 p-3 text-sm text-destructive">{{ error }}</p>

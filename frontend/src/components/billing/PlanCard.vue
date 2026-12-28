@@ -36,7 +36,7 @@ const waitForPayment = async (tier: string | null, attempt = 0) => {
   }
   if (attempt >= POLL_ATTEMPTS) {
     wsStore.addNotification(
-      'Payment received. Activation is taking longer than usual; refresh in a minute.',
+      'Your pass is not active yet. It starts once the payment is confirmed, which can take a few days for some payment methods.',
       'info'
     )
     return
@@ -182,6 +182,9 @@ const buy = async (tier: string) => {
         >
           {{ billing.checkoutTier === option.tier ? 'Opening checkout...' : optionText(option) }}
         </Button>
+        <p class="w-full text-xs text-muted-foreground">
+          Prices include VAT. You can add your organisation's VAT number at checkout.
+        </p>
       </div>
       <p v-else class="text-xs text-muted-foreground">Only the project owner can buy a pass.</p>
     </div>

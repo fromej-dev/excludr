@@ -84,11 +84,12 @@ To sell review passes, turn it on with these environment variables:
 | Variable | Purpose |
 |---|---|
 | `BILLING_ENABLED=true` | Enforce the free allowance, passes and read-only expiry |
-| `STRIPE_SECRET_KEY` | Stripe API key (`sk_test_...` until going live) |
+| `STRIPE_SECRET_KEY` | Restricted Stripe API key (`rk_test_...` until going live); it only needs write access to Checkout Sessions |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret of the webhook endpoint (`whsec_...`) |
 | `PUBLIC_APP_URL` | Public URL of the app; Stripe returns the browser here after payment |
 | `STRIPE_AUTOMATIC_TAX=true` | Optional; needs Stripe Tax set up in the Stripe dashboard first |
 | `VITE_CONTACT_EMAIL` | Optional, at frontend build time; shows contact links on the home page |
+| `VITE_COMPANY_NAME`, `VITE_KVK_NUMBER`, `VITE_SUPPORT_URL` | Optional, at frontend build time; company details in the public footer. Stripe requires the KVK number and two ways to get in touch for iDEAL |
 
 **Before Stripe is set up**, `BILLING_ENABLED=true` alone already enforces the free
 allowance, passes and read-only expiry. Owners then see the pass prices and a "Contact us"
@@ -96,10 +97,17 @@ link (set `VITE_CONTACT_EMAIL`) instead of buy buttons, and an admin grants pass
 admin area. Adding the Stripe keys later switches the buttons on.
 
 In Stripe, add a webhook endpoint at `<PUBLIC_APP_URL>/api/v1/billing/webhook` for the
-events `checkout.session.completed`, `checkout.session.async_payment_succeeded` and
-`charge.refunded`.
+events `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+`checkout.session.async_payment_failed`, `charge.refunded`, `charge.dispute.created` and
+`charge.dispute.closed`.
 No products need to be created in Stripe: prices come from
 `app/features/billing/plans.py`, which also feeds the home page.
+
+**VAT:** prices include VAT, and buyers can enter their VAT number at checkout. Before setting
+`STRIPE_AUTOMATIC_TAX=true`, set your business address, a preset product tax code and your
+Dutch VAT registration under Tax in the Stripe dashboard: without a registration Stripe
+silently calculates no VAT. Add your own VAT number to invoices in the dashboard's invoice
+settings.
 
 For local testing, the Stripe CLI can forward events:
 `stripe listen --forward-to localhost:8000/api/v1/billing/webhook`.
@@ -108,6 +116,11 @@ Refunds are made in the Stripe dashboard (that is what `charge.refunded` is for)
 a full refund of a project's latest payment undoes that payment (a new pass goes back to
 the free tier, an upgrade back to the previous tier). Partial refunds, and refunds of older
 payments, are recorded but leave the pass alone; adjust it in the admin area if needed.
+
+Checkout links expire after about 30 minutes. A payment that no longer fits the project (its
+pass expired or changed since checkout started, or the project is gone) is recorded as **Needs
+review** and gives no pass: refund it in Stripe, or change the pass in the admin area.
+A disputed payment keeps its pass until the dispute is lost, which then counts as a refund.
 
 ## Admin area
 

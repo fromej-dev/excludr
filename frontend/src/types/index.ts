@@ -845,7 +845,14 @@ export interface AdminUserDetail extends AdminUser {
   payments_total_cents: number
 }
 
-export type PaymentStatus = 'paid' | 'partially_refunded' | 'refunded'
+export type PaymentStatus =
+  | 'paid'
+  | 'partially_refunded'
+  | 'refunded'
+  /** Paid, but no pass could be applied: refund it or change the pass by hand. */
+  | 'needs_review'
+  | 'disputed'
+  | 'dispute_lost'
 
 export interface AdminPayment {
   id: number

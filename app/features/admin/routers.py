@@ -11,7 +11,7 @@ from app.features.ai_usage import services as ai_usage
 from app.features.ai_usage.models import AIActivity
 from app.features.auth.services import get_current_admin_user
 from app.features.billing import services as billing
-from app.features.billing.models import ProjectPlan
+from app.features.billing.models import PaymentStatus, ProjectPlan
 from app.features.projects.models import Project
 from app.features.screening.models import ScreeningStage
 from app.features.users.models import User
@@ -126,7 +126,7 @@ def update_pass(
 def get_payments(
     _: AdminDep,
     session: SessionDep,
-    status: Optional[Literal["paid", "partially_refunded", "refunded"]] = None,
+    status: Optional[PaymentStatus] = None,
     page: PageQuery = 1,
     page_size: PageSizeQuery = 25,
 ):

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useAuthStore } from '@/stores/auth'
+import PublicFooter from '@/components/layout/PublicFooter.vue'
 import PublicHeader from '@/components/layout/PublicHeader.vue'
 
 const authStore = useAuthStore()
@@ -209,15 +210,9 @@ const references = [
       </div>
     </main>
 
-    <footer class="border-t py-8">
-      <div class="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 text-sm text-muted-foreground sm:flex-row">
-        <p>© {{ new Date().getFullYear() }} Excludr</p>
-        <nav class="flex gap-6">
-          <router-link to="/" class="hover:text-foreground">Home</router-link>
-          <router-link :to="{ path: '/', hash: '#pricing' }" class="hover:text-foreground">Pricing</router-link>
-          <router-link to="/login" class="hover:text-foreground">Sign in</router-link>
-        </nav>
-      </div>
-    </footer>
+    <PublicFooter>
+      <router-link to="/" class="hover:text-foreground">Home</router-link>
+      <router-link :to="{ path: '/', hash: '#pricing' }" class="hover:text-foreground">Pricing</router-link>
+    </PublicFooter>
   </div>
 </template>

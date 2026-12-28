@@ -14,6 +14,9 @@ from urllib.parse import urlencode
 import httpx
 
 STRIPE_API_URL = "https://api.stripe.com/v1"
+# Pinned so a change of the account's default version cannot change behaviour.
+# Webhook payloads follow the version set on the webhook endpoint instead.
+STRIPE_API_VERSION = "2026-03-25.dahlia"
 SIGNATURE_TOLERANCE_SECONDS = 300
 
 
@@ -51,6 +54,7 @@ async def create_checkout_session(
     headers = {
         "Authorization": f"Bearer {secret_key}",
         "Content-Type": "application/x-www-form-urlencoded",
+        "Stripe-Version": STRIPE_API_VERSION,
     }
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key

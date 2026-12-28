@@ -13,6 +13,9 @@ const look = computed(() => {
     paid: { text: 'Paid', variant: 'default' },
     partially_refunded: { text: 'Partly refunded', variant: 'outline' },
     refunded: { text: 'Refunded', variant: 'destructive' },
+    needs_review: { text: 'Needs review', variant: 'destructive' },
+    disputed: { text: 'Disputed', variant: 'destructive' },
+    dispute_lost: { text: 'Dispute lost', variant: 'destructive' },
   }
   return states[props.state] ?? { text: props.state, variant: 'secondary' as const }
 })
